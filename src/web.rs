@@ -59,6 +59,14 @@ pub struct WebState {
     pub can_go_forward: bool,
 }
 
+impl WebState {
+    /// "example.com", without the www.
+    pub fn host(&self) -> String {
+        if self.url.starts_with("file:") { return String::new() }
+        self.url.split("://").nth(1).and_then(|u| u.split(['/', '?', '#']).next()).unwrap_or("").trim_start_matches("www.").to_string()
+    }
+}
+
 pub struct WebView {
     view: Strong,
     delegate: Strong,
@@ -204,20 +212,18 @@ impl WebView {
         }
     }
 
-    pub fn set_zoom(&self, zoom: f64) {
-        // SAFETY: a CGFloat property.
-        unsafe {
-            let now: f64 = send(self.view.id(), sel!("pageZoom"), ());
-            if (now - zoom).abs() > 0.001 {
-                let _: () = send(self.view.id(), sel!("setPageZoom:"), (zoom,));
-            }
-        }
+    /// The width the page lays out at, scaled down to fit the view; `None` for the view's own.
+    pub fn set_viewport(&self, width: Option<f32>) {
+        VIEWPORT.with(|v| { let mut v = v.borrow_mut(); match width { Some(w) => { v.insert(self.view.id() as usize, w); } None => { v.remove(&(self.view.id() as usize)); } } });
     }
+
+    pub fn view(&self) -> *mut c_void { self.view.id() }
 }
 
 impl Drop for WebView {
     fn drop(&mut self) {
         COVERED.with(|c| c.borrow_mut().remove(&(self.view.id() as usize)));
+        VIEWPORT.with(|c| c.borrow_mut().remove(&(self.view.id() as usize)));
         // SAFETY: undoes what `new` registered. The content controller holds the delegate strongly.
         unsafe {
             let v = self.view.id();
@@ -239,7 +245,20 @@ fn string(ns: Id) -> String {
 
 thread_local! {
     /// For each web view, the parts of it that have a control of the app's on top.
+    /// The page width each web view lays out at, when it isn't its own.
+    static VIEWPORT: RefCell<HashMap<usize, f32>> = RefCell::new(HashMap::new());
     static COVERED: RefCell<HashMap<usize, Vec<Rect>>> = RefCell::new(HashMap::new());
+}
+
+/// Keeps a web view's page at its layout width as the view changes size, each frame.
+pub fn fit(view: *mut c_void, _: &coffee::Cx) {
+    // SAFETY: Coffee passes a live web view of ours.
+    unsafe {
+        let frame: CGRect = send(view, sel!("frame"), ());
+        let zoom = VIEWPORT.with(|v| v.borrow().get(&(view as usize)).map_or(1.0, |w| (frame.size.width / *w as f64).min(1.0)));
+        let now: f64 = send(view, sel!("pageZoom"), ());
+        if zoom > 0.0 && (now - zoom).abs() > 0.0005 { let _: () = send(view, sel!("setPageZoom:"), (zoom,)); }
+    }
 }
 
 /// A web view that lets clicks through to the controls floating over it. Coffee draws those itself,

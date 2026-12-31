@@ -1,12 +1,19 @@
 //! The window: gray chrome with a toolbar and an icon rail, around a card that holds the panel,
 //! the page and the type settings.
 
+use crate::agent;
 use crate::app::*;
 use crate::export::Format;
 use crate::model::*;
+use crate::shell::{self, Shell};
+use crate::shot::Kind;
+use crate::web;
 use coffee::*;
+use std::time::Instant;
 
-const TOP: f32 = 52.0;
+pub const TOP: f32 = 52.0;
+pub const STRIP: f32 = 38.0;
+pub const SUGGESTED: [&str; 3] = ["apple.com", "ramp.com", "washingtonpost.com"];
 const RAIL: f32 = 56.0;
 const PANEL: f32 = 270.0;
 const INSPECTOR: f32 = 310.0;
@@ -16,10 +23,10 @@ const ROUND: f32 = 36.0;
 const CAPSULE: f32 = 34.0;
 
 #[derive(Clone, Copy)]
-struct Theme { chrome: Color, card: Color, group: Color, text: Color, dim: Color, faint: Color, line: Color, fill: Color, hover: Color, accent: Color }
+pub struct Theme { pub chrome: Color, pub card: Color, pub group: Color, pub text: Color, pub dim: Color, pub faint: Color, pub line: Color, pub fill: Color, pub hover: Color, pub accent: Color }
 
 impl Theme {
-    fn of(cx: &mut Cx) -> Theme {
+    pub fn of(cx: &mut Cx) -> Theme {
         let accent = cx.accent_color();
         if cx.is_dark() {
             Theme { chrome: rgb(0x212121), card: rgb(0x1a1a1a), group: rgba(0xffffff0d), text: rgba(0xffffffe6), dim: rgba(0xffffff99), faint: rgba(0xffffff66), line: rgba(0xffffff1f), fill: rgba(0xffffff1a), hover: rgba(0xffffff12), accent }
@@ -111,7 +118,7 @@ impl View for App {
         let mut w = window.w - RAIL;
         if self.show_panel { w -= PANEL + 1.0; }
         if self.show_inspector { w -= INSPECTOR + 1.0; }
-        let h = window.h - TOP;
+        let h = window.h - TOP - self.strip;
 
         let card = row().grow().h(h).bg(t.card).corners(12, 0, 0, 0).clip()
             .child(self.show_panel.then(|| self.panel(t, h)))
@@ -121,16 +128,8 @@ impl View for App {
             .child(self.show_inspector.then(|| if self.font_list && self.slot().is_some() { self.fonts(t, h) } else { self.inspector(t, h) }));
 
         col().size_full().bg(t.chrome)
-            .on_key("up", |this: &mut App, _, cx| if this.font_list { this.step_font(-1, cx) } else { cx.propagate() })
-            .on_key("down", |this: &mut App, _, cx| if this.font_list { this.step_font(1, cx) } else { cx.propagate() })
-            .on_key("enter", |this: &mut App, _, cx| if this.font_list { this.font_list = false } else { cx.propagate() })
-            .on_key("escape", |this: &mut App, _, cx| {
-                if this.picking { this.set_picking(false) }
-                else if this.font_list { this.font_list = false }
-                else { cx.blur() }
-            })
-            .on_key("cmd-z", |this: &mut App, _, cx| this.undo(cx))
             .child(self.toolbar(t, window.w))
+            .child(row().h(self.strip).shrink(0.0))
             .child(row().h(h).child(self.rail(t)).child(card))
     }
 }
@@ -140,7 +139,7 @@ impl App {
 
     fn toolbar(&self, t: Theme, width: f32) -> Node {
         let state = &self.pane().state;
-        let address = (width - 640.0).clamp(220.0, 560.0);
+        let address = (width - 740.0).clamp(200.0, 560.0);
         let secure = self.address.starts_with("https://");
         let field = stack().child(
             row().size_full().pl(12).pr(2).gap(6).items_center()
@@ -168,7 +167,13 @@ impl App {
                 .child(icon_button(t, "forward", "chevron.forward", "Forward", state.can_go_forward, |this, _, _| this.forward()))))
             .child(spacer())
             .child(glass(address, ROUND, field))
+            .child(glass(ROUND, ROUND, icon_button(t, "new-tab", "plus", "Open another site in a new tab (⌘T)", true, |_, _, _| shell::later(|s, me, cx| s.new_tab(me, cx)))))
             .child(spacer())
+            .child(glass(ROUND, ROUND, icon_button(t, "screenshot", "camera.viewfinder", "Save a screenshot of the page with your fonts", self.has_page && self.failure.is_none() && !self.capturing(), |_, _, cx| {
+                let at = cx.anchor("screenshot").unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
+                let menu = Kind::ALL.into_iter().fold(Menu::new(""), |m, (kind, title, icon)| m.action(title, move |this: &mut App, _, cx| this.screenshot(kind, cx)).icon(icon));
+                cx.pop_up_menu(menu, at, None);
+            })))
             .child(glass(118.0, ROUND, devices))
             .child(glass(ROUND, ROUND, icon_button(t, "inspector", "sidebar.right", "Hide or show type settings", true, |this, _, _| this.show_inspector ^= true)))
     }
@@ -225,9 +230,16 @@ impl App {
                     .action("Add Pairing", |this: &mut App, _, _| this.add_pane())
                     .enabled(&me, |this: &App| this.has_page && this.panes.len() < MAX_PANES), at, None);
             }),
-            Section::Code => ("Code", |this, _, cx| if this.changed() { this.copy_code(cx) }),
+            Section::Code => ("Code", |_, _, cx| {
+                let me = cx.entity::<App>();
+                let at = cx.anchor("panel-menu").unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
+                cx.pop_up_menu(Menu::new("")
+                    .action("Copy Code", |this: &mut App, _, cx| this.copy_code(cx)).enabled(&me, |this: &App| this.changed())
+                    .action("Connect an AI Agent", |this: &mut App, _, _| this.code_shows_agent ^= true)
+                    .title(&me, |this: &App| if this.code_shows_agent { "Show Code" } else { "Connect an AI Agent" }.into()), at, None);
+            }),
         };
-        let more = (self.section != Section::Code).then(|| icon_button(t, "panel-menu", "ellipsis", "More", true, menu).w(28).h(28));
+        let more = Some(icon_button(t, "panel-menu", "ellipsis", "More", true, menu).w(28).h(28));
         col().w(PANEL).h(h).shrink(0.0).child(header(t, title.into(), more)).child(match self.section {
             Section::Text => self.text_panel(t),
             Section::Pairings => self.pairings_panel(t),
@@ -346,19 +358,44 @@ impl App {
         })))
     }
 
+    /// Two ways to take the choices into a site: paste the code, or let an agent apply it.
     fn code_panel(&self, t: Theme) -> Node {
+        let which = native::segmented(&["Code", "AI Agent"], self.code_shows_agent as usize).key("code-or-agent").w_full()
+            .on_change(|this: &mut App, e, _| (this.code_shows_agent, this.copied) = (e.value > 0.5, false));
+        col().grow().p(14).gap(10).child(which).child(if self.code_shows_agent { self.agent_setup(t) } else { self.code_view(t) })
+    }
+
+    fn code_view(&self, t: Theme) -> Node {
         if !self.changed() {
             return empty(t, "chevron.left.forwardslash.chevron.right", "No Changes Yet", "Choose a font for some text and its code appears here.");
         }
         let format = self.current_format();
         let titles = Format::ALL.map(Format::title);
-        col().grow().p(14).gap(10)
-            .child(row().justify_between().items_center()
+        let stack = &self.pane().stack;
+        let about = stack.platform.as_ref().map(|p| format!("This site is built with {p}. Fonts there are usually set in {p}’s own design settings; use this code only for custom code or a theme file."))
+            .or(stack.summary().map(|s| format!("Found on this page: {s}.")));
+        col().grow().gap(10)
+            .child(row().justify_between().items_center().shrink(0.0)
                 .child(native::popup(&titles, Format::ALL.iter().position(|f| *f == format).unwrap_or(0)).key("format").w(140)
-                    .on_change(|this: &mut App, e, _| this.format = Format::ALL.get(e.value as usize).copied()))
+                    .on_change(|this: &mut App, e, _| (this.format, this.copied) = (Format::ALL.get(e.value as usize).copied(), false)))
                 .child(native::button(if self.copied { "Copied" } else { "Copy" }).key("copy").on_change(|this: &mut App, _, cx| this.copy_code(cx))))
+            .child(about.map(|a| note(t, a).shrink(0.0)))
             .child(col().key("code").grow().scroll_y().indicators().rounded(8).bg(t.group).p(10)
                 .child(text(self.code()).mono().size(11).line_height(1.4).color(t.text)))
+    }
+
+    fn agent_setup(&self, t: Theme) -> Node {
+        let (intro, code) = agent::setup(self.agent);
+        let copy = code.clone();
+        col().key("agent-setup").grow().scroll_y().gap(12)
+            .child(text("Coding agents can read the fonts you pick here and apply them in your site’s code, the way the project already loads fonts. Add Cambiar once, then ask your agent to “apply the fonts I picked in Cambiar.”").size(12).color(t.dim).line_height(1.35))
+            .child(row().child(native::popup(&agent::AGENTS, self.agent).key("agent").w(140).on_change(|this: &mut App, e, _| (this.agent, this.copied) = (e.value as usize, false))))
+            .child(row().justify_between().items_center().gap(8)
+                .child(text(intro).size(12).color(t.dim).line_height(1.3).grow())
+                .child(native::button(if self.copied { "Copied" } else { "Copy" }).key("copy-setup").on_change(move |this: &mut App, _, cx| this.copy(&copy, cx))))
+            .child(col().rounded(8).bg(t.group).p(10).shrink(0.0).child(text(code).mono().size(11).line_height(1.4).color(t.text)))
+            .child(row().gap(6).items_start().child(symbol("lock").size(11).color(t.dim))
+                .child(note(t, "Agents only see your choices: fonts, sizes and spacing, CSS selectors, and text you edited. They can read them but can’t change Cambiar. If you move Cambiar to another folder, add it again.").grow()))
     }
 
     // Page
@@ -378,34 +415,68 @@ impl App {
         let (pw, ph) = ((w - (columns - 1) as f32) / columns as f32, (h - (rows - 1) as f32) / rows as f32);
         let framed = self.device != Device::Desktop;
         let inset = if framed { 12.0 } else { 0.0 };
+        let mut selection = None;
         let mut area = area.bg(if framed { t.chrome } else { t.line });
         // The page takes every click on it, so it has to know what floats above.
         let banners = self.banners(t, w, h);
-        let floating: Vec<Rect> = banners.iter().map(|b| b.0).collect();
+        let easing = self.easing_until.is_some_and(|until| Instant::now() < until);
+        let overlaps: Vec<Rect> = banners.iter().map(|b| b.0).collect();
         for (i, pane) in self.panes.iter().enumerate() {
             let (x, y) = ((i % columns) as f32 * (pw + 1.0), (i / columns) as f32 * (ph + 1.0));
             let room = pw - inset * 2.0;
             let viewport = self.device.viewport(comparing);
             let width = viewport.map_or(room, |v| v.min(room));
-            pane.web.set_zoom(viewport.map_or(1.0, |v| (room / v).min(1.0)) as f64);
+            pane.web.set_viewport(viewport);
             pane.web.set_corner(if framed { 12.0 } else { 0.0 });
             let view = native::keyed(format!("web-{}", pane.id), || pane.web.retained());
             // SAFETY: a live NSView that the pane keeps for as long as this shows.
-            let page = unsafe { native::view(view) }.absolute().left(x + (pw - width) / 2.0).top(y + inset).w(width).h(ph - inset * 2.0);
+            let page = unsafe { native::view(view) }.absolute().left(x + (pw - width) / 2.0).top(y + inset).w(width).h(ph - inset * 2.0)
+                .transition(if easing { Spring::SMOOTH } else { Spring::NONE });
+            native::on_placed(pane.web.view(), web::fit);
             area = area.child(page);
-            let mut covered = floating.clone();
+            let mut covered = overlaps.clone();
             if comparing {
                 let on = pane.id == self.active;
-                area = area.child(row().absolute().left(x).top(y).w(pw).h(ph).passthrough().above_native().when(on, |n| n.border(2, t.accent)));
+                area = area.child(row().key(format!("frame-{}", pane.id)).absolute().left(x).top(y).w(pw).h(ph).passthrough().above_native().when(on, |n| n.border(2, t.accent)));
                 let (left, top) = (x + (pw - width) / 2.0, y + inset);
                 let (cw, capsule) = self.capsule(t, pane, on, width);
                 covered.push(Rect::new(left + 10.0, top + 10.0, cw, CAPSULE));
                 area = area.child(capsule.absolute().left(left + 10.0).top(top + 10.0));
             }
             let (left, top) = (x + (pw - width) / 2.0, y + inset);
+            if comparing && n < MAX_PANES { covered.push(Rect::new(w - 46.0, inset + 10.0, 34.0, 34.0)); }
+            if self.selecting_area && pane.id == self.active {
+                let page = Rect::new(left, top, width, ph - inset * 2.0);
+                covered.push(page);
+                selection = Some(self.area_selection(t, page));
+            }
             pane.web.set_covered(covered.into_iter().map(|r| Rect::new(r.x - left, r.y - top, r.w, r.h)).collect());
         }
-        area.children(banners.into_iter().map(|b| b.1))
+        let more = (comparing && n < MAX_PANES).then(|| floating(t, 34.0, 34.0, icon_button(t, "add-pane", "plus", "Add another pairing (up to 4)", true, |this, _, _| this.add_pane()).w(34).h(34))
+            .absolute().left(w - 46.0).top(inset + 10.0));
+        area.child(more).child(selection).children(banners.into_iter().map(|b| b.1))
+    }
+
+    /// Drawn over the page while choosing an area: drag out a rectangle, as with ⇧⌘4.
+    fn area_selection(&self, t: Theme, page: Rect) -> Node {
+        let shade = rgba(0x00000047);
+        let clamp = move |p: Point| pt(p.x.clamp(0.0, page.w), p.y.clamp(0.0, page.h));
+        let mut over = stack().key("area").absolute().left(page.x).top(page.y).w(page.w).h(page.h).above_native().cursor(Cursor::Crosshair).label("Choose an area to screenshot")
+            .on_drag(move |this: &mut App, e, cx| match e.phase {
+                Phase::Began => this.area = Some((clamp(e.pos), clamp(e.pos))),
+                Phase::Changed => if let Some((from, _)) = this.area { this.area = Some((from, clamp(e.pos))) },
+                Phase::Ended => this.shoot_area(cx),
+                _ => this.area = None,
+            });
+        let Some((a, b)) = self.area else { return over.bg(shade) };
+        let (x, y, w, h) = (a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs());
+        // Everything outside the selection is dimmed.
+        for (l, top, bw, bh) in [(0.0, 0.0, page.w, y), (0.0, y + h, page.w, page.h - y - h), (0.0, y, x, h), (x + w, y, page.w - x - w, h)] {
+            over = over.child(row().absolute().left(l).top(top).w(bw.max(0.0)).h(bh.max(0.0)).bg(shade));
+        }
+        let below = if y + h + 36.0 > page.h { (y - 30.0).max(4.0) } else { y + h + 6.0 };
+        over.child(row().absolute().left(x).top(y).w(w).h(h).border(1, Color::WHITE))
+            .child(row().absolute().left(x).top(below).px(8).py(4).rounded(8).bg(t.card.alpha(0.9)).child(text(format!("{} × {}", w as i32, h as i32)).size(11).font(Font::TABULAR).color(t.text)))
     }
 
     /// "A  Fraunces / Inter  ✕", over a compared page.
@@ -426,12 +497,12 @@ impl App {
         let mut list = Vec::new();
         if let Some(n) = &self.notice {
             let mut row = row().pl(14).pr(6).gap(10).items_center()
-                .child(symbol("exclamationmark.triangle.fill").size(13).color(rgb(0xff9f0a)))
+                .child(symbol(if n.problem { "exclamationmark.triangle.fill" } else { "checkmark.circle.fill" }).size(13).color(if n.problem { rgb(0xff9f0a) } else { rgb(0x34c759) }))
                 .child(text(&n.message).color(t.text).truncate().grow());
             let mut width = text_width(&n.message, 13.0, 400, Font::SYSTEM) + 82.0;
-            if let Some((title, action)) = n.action {
+            if let Some((title, action)) = n.action.clone() {
                 width += text_width(title, 13.0, 600, Font::SYSTEM) + 20.0;
-                row = row.child(link(t, "notice-action", title, move |this, _, cx| this.run_notice(action, cx)));
+                row = row.child(link(t, "notice-action", title, move |this, _, cx| this.run_notice(action.clone(), cx)));
             }
             row = row.child(close(t, "dismiss", "Dismiss", |this, _, _| this.notice = None));
             list.push((width.min(w - 32.0), 38.0, row));
@@ -442,8 +513,14 @@ impl App {
                 .child(text("Click any text to style it on its own").color(t.text).grow())
                 .child(link(t, "cancel-pick", "Cancel", |this, _, _| this.set_picking(false)))));
         }
-        if let Some(font) = &self.busy {
-            let words = format!("Loading {font}…");
+        if self.selecting_area {
+            list.push((390.0, 38.0, row().px(14).gap(10).items_center()
+                .child(symbol("rectangle.dashed").size(14).color(t.accent))
+                .child(text("Drag over the page to choose an area").color(t.text).grow())
+                .child(link(t, "cancel-area", "Cancel", |this, _, _| (this.selecting_area, this.area) = (false, None)))));
+        }
+        let busy = if self.capturing() { Some("Capturing the page…".to_string()) } else { self.busy.as_ref().map(|font| format!("Loading {font}…")) };
+        if let Some(words) = busy {
             let width = text_width(&words, 13.0, 400, Font::SYSTEM) + 32.0;
             list.push((width, 34.0, row().items_center().justify_center().child(text(words).color(t.text))));
         }
@@ -457,8 +534,11 @@ impl App {
 
     fn welcome(&self, t: Theme) -> Node {
         let mut sites = row().gap(8);
-        for site in ["apple.com", "ramp.com", "washingtonpost.com"] {
-            sites = sites.child(native::button(site).key(site).on_change(move |this: &mut App, _, cx| this.load(site, cx)));
+        for site in SUGGESTED {
+            let icon = match self.favicons.get(site) { Some(path) => image(path.as_path()).w(16).h(16).rounded(3), None => symbol("globe").size(13).color(t.dim) };
+            sites = sites.child(row().key(site).h(32).px(14).gap(7).items_center().rounded_full().bg(t.fill).hover(move |n| n.bg(t.line)).ax(Role::Button).label(site)
+                .child(row().w(16).justify_center().child(icon)).child(text(site).color(t.text))
+                .on_click(move |this: &mut App, _, cx| this.load(site, cx)));
         }
         col().items_center().justify_center().gap(18)
             .child(col().items_center().gap(8)
@@ -684,14 +764,19 @@ fn line(t: Theme, key: &str, icon: Node, title: &str, detail: String, dim: bool,
 
 // Menu bar
 
-pub fn menus(me: &Entity<App>, _: &mut Cx) -> Vec<Menu> {
+pub fn menus(me: &Entity<App>, shell: &Entity<Shell>) -> Vec<Menu> {
+    let s = *shell;
     let page = |a: &App| a.has_page;
     let device = |d: Device| move |a: &App| a.device == d;
     vec![
         Menu::app(),
         Menu::new("File")
+            .item("New Tab", "cmd-t", shell, move |shell: &mut Shell, _, cx| shell.new_tab(s, cx))
             .item("Open Your Site…", "cmd-o", me, |a: &mut App, _, cx| a.choose_site(cx))
-            .item("Open Location…", "cmd-l", me, |_: &mut App, _, cx| cx.focus("address")),
+            .item("Open Location…", "cmd-l", me, |_: &mut App, _, cx| cx.focus("address"))
+            .separator()
+            .item("Close Tab", "cmd-w", shell, move |shell: &mut Shell, _, cx| shell.close(shell.current, s, cx))
+            .title(shell, |shell: &Shell| if shell.tabs.len() > 1 { "Close Tab" } else { "Close Window" }.into()),
         Menu::edit(),
         Menu::new("View")
             .item("Panel", "ctrl-cmd-s", me, |a: &mut App, _, _| a.show_panel ^= true).checked(me, |a: &App| a.show_panel)
@@ -716,7 +801,8 @@ pub fn menus(me: &Entity<App>, _: &mut Cx) -> Vec<Menu> {
             .item("Restore Original", "", me, |a: &mut App, _, cx| a.restore(Some(&a.selected.clone()), cx)).enabled(me, |a: &App| a.pane().choices.changed(&a.selected))
             .item("Restore All", "", me, |a: &mut App, _, cx| a.restore(None, cx)).enabled(me, |a: &App| a.changed())
             .separator()
-            .item("Show Code", "cmd-e", me, |a: &mut App, _, _| (a.section, a.show_panel) = (Section::Code, true)),
+            .item("Show Code", "cmd-e", me, |a: &mut App, _, _| (a.section, a.show_panel, a.code_shows_agent) = (Section::Code, true, false))
+            .item("Connect an AI Agent…", "", me, |a: &mut App, _, _| (a.section, a.show_panel, a.code_shows_agent) = (Section::Code, true, true)),
         Menu::new("Page")
             .item("Reload", "cmd-r", me, |a: &mut App, _, cx| a.reload(cx)).enabled(me, page)
             .item("Back", "cmd-[", me, |a: &mut App, _, _| a.back()).enabled(me, |a: &App| a.pane().state.can_go_back)
@@ -728,9 +814,26 @@ pub fn menus(me: &Entity<App>, _: &mut Cx) -> Vec<Menu> {
             .separator()
             .item("Compare Pairings", "shift-cmd-c", me, |a: &mut App, _, _| a.toggle_compare()).checked(me, |a: &App| a.comparing()).enabled(me, page)
             .item("Add Pairing", "shift-cmd-n", me, |a: &mut App, _, _| a.add_pane()).enabled(me, |a: &App| a.has_page && a.panes.len() < MAX_PANES)
+            .item("Remove Pairing", "", me, |a: &mut App, _, _| a.remove_pane(a.active)).enabled(me, |a: &App| a.comparing())
             .item("Next Pairing", "alt-cmd-right", me, |a: &mut App, _, _| a.next_pairing(1)).enabled(me, |a: &App| a.comparing())
+            .item("Previous Pairing", "alt-cmd-left", me, |a: &mut App, _, _| a.next_pairing(a.panes.len() - 1)).enabled(me, |a: &App| a.comparing())
+            .separator()
+            .submenu(Kind::ALL.into_iter().fold(Menu::new("Take Screenshot"), |m, (kind, title, _)| {
+                m.item(title, "", me, move |a: &mut App, _, cx| a.screenshot(kind, cx)).enabled(me, page)
+            }))
             .separator()
             .item("Rescan Text", "shift-cmd-r", me, |a: &mut App, _, _| a.rescan()).enabled(me, page),
-        Menu::window(),
+        Menu::new("Window")
+            .standard("Minimize", "cmd-m", "performMiniaturize:")
+            .standard("Zoom", "", "performZoom:")
+            .separator()
+            .item("Show Next Tab", "ctrl-tab", shell, move |shell: &mut Shell, _, cx| shell.step(1, s, cx)).enabled(shell, |shell: &Shell| shell.tabs.len() > 1)
+            .item("Show Previous Tab", "ctrl-shift-tab", shell, move |shell: &mut Shell, _, cx| shell.step(shell.tabs.len() - 1, s, cx)).enabled(shell, |shell: &Shell| shell.tabs.len() > 1)
+            .separator()
+            .standard("Bring All to Front", "", "arrangeInFront:")
+            .windows_list(),
+        Menu::new("Help")
+            .item("Welcome to Cambiar", "", shell, |shell: &mut Shell, _, cx| shell.welcome(cx))
+            .help_search(),
     ]
 }

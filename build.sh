@@ -6,4 +6,9 @@ coffee build --release
 mkdir -p build
 rm -rf build/Cambiar.app
 cp -R "$(find target/release -maxdepth 3 -name Cambiar.app -print -quit)" build/Cambiar.app
+# The helper AI agents run lives inside the app; adding it means signing again.
+cargo build --release --features mcp --bin cambiar-mcp
+strip -o build/Cambiar.app/Contents/MacOS/cambiar-mcp target/release/cambiar-mcp
+codesign --force --sign - build/Cambiar.app/Contents/MacOS/cambiar-mcp
+codesign --force --sign - build/Cambiar.app
 echo "Built $(pwd)/build/Cambiar.app"

@@ -117,6 +117,21 @@ pub struct SiteStack {
     pub platform: Option<String>,
 }
 
+impl SiteStack {
+    /// "Next.js with next/font, Tailwind 4", or nothing when nothing was recognised.
+    pub fn summary(&self) -> Option<String> {
+        let mut parts = vec![];
+        if self.next { parts.push(if self.next_font { "Next.js with next/font" } else { "Next.js" }.to_string()); }
+        if self.tailwind > 0 { parts.push(format!("Tailwind {}", self.tailwind)); }
+        let mut vars: Vec<&str> = [&self.head_var, &self.body_var].into_iter().flatten().map(String::as_str).collect();
+        vars.sort();
+        vars.dedup();
+        if !vars.is_empty() { parts.push(format!("{}{}", if vars.len() == 1 { "the font variable " } else { "font variables " }, vars.join(", "))); }
+        if self.google_link { parts.push("a Google Fonts link".into()); }
+        if parts.is_empty() { None } else { Some(parts.join(", ")) }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Device { Desktop, Tablet, Mobile }
 

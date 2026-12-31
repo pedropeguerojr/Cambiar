@@ -17,3 +17,13 @@ name = "Cambiar"
 bundle-id = "app.cambiar.Cambiar"
 info-plist = "bundle/Info.plist"
 min-macos = "26.0"
+
+[features]
+mcp = []
+
+# Built only when asked for (build.sh does): `coffee build` bundles the first program that
+# finishes compiling, which must be Cambiar.
+[[bin]]
+name = "cambiar-mcp"
+path = "src/bin/cambiar-mcp.rs"
+required-features = ["mcp"]

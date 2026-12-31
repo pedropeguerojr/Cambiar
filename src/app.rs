@@ -3,11 +3,13 @@
 use crate::export::{self, Format};
 use crate::fonts::{self, Face};
 use crate::model::*;
+use crate::shot::{self, Capture, Kind};
 use crate::web::{WebEvent, WebState, WebView};
 use coffee::json::Value;
 use coffee::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub const MAX_PANES: usize = 4;
@@ -35,8 +37,19 @@ pub struct Pane {
     styled: HashSet<String>,
 }
 
+/// Web views report by pane, so panes are numbered across every tab.
+static NEXT_PANE: AtomicU64 = AtomicU64::new(1);
+
+/// What ⌘Z takes back.
+enum Undo {
+    Restored(u64, Choices),
+    /// The pane itself is kept, page and pairing intact.
+    Removed { pane: Box<Pane>, at: usize, active: bool },
+}
+
 impl Pane {
-    fn new(id: u64) -> Pane {
+    fn new() -> Pane {
+        let id = NEXT_PANE.fetch_add(1, Ordering::Relaxed);
         Pane {
             id,
             web: WebView::new(id),
@@ -72,18 +85,19 @@ impl Pane {
     pub fn slot(&self, id: &str) -> Option<Slot> { self.all_slots().into_iter().find(|s| s.id == id) }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum NoticeAction { EditAddress, Reload, ChooseSite }
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum NoticeAction { EditAddress, Reload, ChooseSite, ShowInFinder(String) }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Notice { pub message: String, pub action: Option<(&'static str, NoticeAction)> }
+pub struct Notice { pub message: String, pub problem: bool, pub action: Option<(&'static str, NoticeAction)> }
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Catalog { Loading, Ready, Failed(String) }
 
 pub struct App {
     me: Option<Entity<App>>,
-    next_pane: u64,
+    /// Room under the toolbar for the tabs.
+    pub strip: f32,
     pub panes: Vec<Pane>,
     pub active: u64,
     pub selected: String,
@@ -116,17 +130,29 @@ pub struct App {
     pub format: Option<Format>,
     pub copied: bool,
     copied_timer: Option<Timer>,
-    undo: Vec<(u64, Choices)>,
+    pub code_shows_agent: bool,
+    pub agent: usize,
+    undo: Vec<Undo>,
+    // Screenshots
+    pub selecting_area: bool,
+    pub area: Option<(Point, Point)>,
+    capture: Option<Capture>,
+    capture_limit: Option<Timer>,
+    notice_timer: Option<Timer>,
+    /// Pages ease to a new layout until then, but not as the window is resized.
+    pub easing_until: Option<Instant>,
+    pub favicons: HashMap<String, PathBuf>,
     last_scroll: Option<(u64, Instant)>,
 }
 
 impl App {
     pub fn new() -> App {
+        let first = Pane::new();
         App {
             me: None,
-            next_pane: 2,
-            panes: vec![Pane::new(1)],
-            active: 1,
+            strip: 0.0,
+            active: first.id,
+            panes: vec![first],
             selected: "site".into(),
             address: String::new(),
             has_page: false,
@@ -154,14 +180,45 @@ impl App {
             format: None,
             copied: false,
             copied_timer: None,
+            code_shows_agent: false,
+            agent: 0,
             undo: vec![],
+            selecting_area: false,
+            area: None,
+            capture: None,
+            capture_limit: None,
+            notice_timer: None,
+            easing_until: None,
+            favicons: HashMap::new(),
             last_scroll: None,
+        }
+    }
+
+    /// A new tab beside `other`, with the font lists it already has.
+    pub fn beside(other: &App) -> App {
+        App {
+            catalog: other.catalog.clone(),
+            google: other.google.clone(),
+            installed: other.installed.clone(),
+            installed_ready: other.installed_ready,
+            previews: other.previews.clone(),
+            asked: other.previews.keys().cloned().collect(),
+            favicons: other.favicons.clone(),
+            show_panel: other.show_panel,
+            show_inspector: other.show_inspector,
+            ..App::new()
         }
     }
 
     pub fn start(&mut self, me: Entity<App>, cx: &mut Cx) {
         self.me = Some(me);
-        self.load_fonts(cx);
+        for site in crate::ui::SUGGESTED.iter().filter(|s| !self.favicons.contains_key(**s)) {
+            fonts::load_favicon(cx, site, move |path, cx| {
+                if let (Some(path), true) = (path, me.is_alive(cx)) { me.update(cx, |this, _| this.favicons.insert(site.to_string(), path)); }
+            });
+        }
+        if self.catalog == Catalog::Ready { self.refilter(cx) } else { self.load_fonts(cx) }
+        if self.installed_ready { return }
         cx.spawn(&me, fonts::installed, |this: &mut App, list, cx| {
             this.installed = list;
             this.installed_ready = true;
@@ -214,6 +271,7 @@ impl App {
     pub fn toggle_compare(&mut self) {
         if self.comparing() {
             let keep = self.active;
+            self.ease();
             self.panes.retain(|p| p.id == keep);
             self.tell_compare();
         } else {
@@ -224,8 +282,8 @@ impl App {
     /// Another pane with the same page, starting from the active one's choices.
     pub fn add_pane(&mut self) {
         if self.panes.len() >= MAX_PANES || !self.has_page { return }
-        let mut pane = Pane::new(self.next_pane);
-        self.next_pane += 1;
+        let mut pane = Pane::new();
+        self.ease();
         // What was picked belongs to the other page's elements.
         pane.choices = self.pane().choices.clone();
         for pick in &self.pane().picks { pane.choices.forget(&pick.id); }
@@ -240,7 +298,9 @@ impl App {
     pub fn remove_pane(&mut self, id: u64) {
         if !self.comparing() { return }
         let i = self.panes.iter().position(|p| p.id == id).unwrap_or(0);
-        self.panes.remove(i);
+        self.ease();
+        let pane = Box::new(self.panes.remove(i));
+        self.undo.push(Undo::Removed { pane, at: i, active: self.active == id });
         if self.active == id { self.activate(self.panes[i.min(self.panes.len() - 1)].id); }
         self.tell_compare();
     }
@@ -289,6 +349,7 @@ impl App {
         let plausible = !host.contains(' ') && (host.contains('.') || host == "localhost");
         if !plausible || !self.panes.iter().all(|p| p.web.load(&url, None)) {
             self.notice = Some(Notice {
+                problem: true,
                 message: format!("“{input}” doesn’t look like a web address."),
                 action: Some(("Edit Address", NoticeAction::EditAddress)),
             });
@@ -313,6 +374,7 @@ impl App {
         let (file, folder) = if picked.is_dir() {
             let Some(index) = ["index.html", "index.htm"].iter().map(|n| picked.join(n)).find(|p| p.exists()) else {
                 self.notice = Some(Notice {
+                    problem: true,
                     message: format!("“{name}” has no index.html. Choose an HTML file or a site folder."),
                     action: Some(("Choose Again…", NoticeAction::ChooseSite)),
                 });
@@ -323,7 +385,7 @@ impl App {
             let folder = picked.parent().map(PathBuf::from).unwrap_or_default();
             (picked, folder)
         } else {
-            self.notice = Some(Notice { message: format!("“{name}” isn’t there."), action: Some(("Choose Again…", NoticeAction::ChooseSite)) });
+            self.notice = Some(Notice { problem: true, message: format!("“{name}” isn’t there."), action: Some(("Choose Again…", NoticeAction::ChooseSite)) });
             return;
         };
         self.address = file.to_string_lossy().to_string();
@@ -338,6 +400,7 @@ impl App {
             NoticeAction::EditAddress => cx.focus("address"),
             NoticeAction::Reload => self.reload(cx),
             NoticeAction::ChooseSite => self.choose_site(cx),
+            NoticeAction::ShowInFinder(path) => shot::show_in_finder(&path),
         }
     }
 
@@ -352,6 +415,7 @@ impl App {
     pub fn forward(&mut self) { self.panes.iter().for_each(|p| p.web.forward()) }
 
     pub fn set_device(&mut self, device: Device) {
+        self.ease();
         self.device = device;
         // The phone's user agent applies from the next load; the page reflows to the width now.
         for p in &self.panes { p.web.set_phone(device == Device::Mobile); }
@@ -374,6 +438,9 @@ impl App {
                 }
             }
             WebEvent::Committed => {
+                if let Some(token) = self.capture.as_ref().filter(|c| c.pane == id).map(|c| c.token) {
+                    self.end_capture(token, Err("The page changed while it was being captured.".into()), cx);
+                }
                 if let Some(pane) = self.find(id) {
                     pane.page += 1;
                     pane.registered.clear();
@@ -389,6 +456,7 @@ impl App {
             WebEvent::Failed { message, provisional } if id == self.active => {
                 if provisional { self.failure = Some(message) } else {
                     self.notice = Some(Notice {
+                        problem: true,
                         message: format!("The page didn’t finish loading. {message}"),
                         action: Some(("Reload", NoticeAction::Reload)),
                     });
@@ -427,6 +495,7 @@ impl App {
                 self.set_picking(false);
                 (self.section, self.show_panel) = (Section::Text, true);
             }
+            "shot" => self.screen_ready(id, m, cx),
             "pickCancel" => self.set_picking(false),
             "scope" => {
                 let role = string(m, "id");
@@ -496,6 +565,7 @@ impl App {
     pub fn set_picking(&mut self, on: bool) {
         if self.picking == on || (on && !self.has_page) { return }
         self.picking = on;
+        if on { (self.section, self.show_panel, self.selecting_area) = (Section::Text, true, false); }
         for p in &self.panes { p.web.run(&format!("window.__ts.setPicking({on})")); }
     }
 
@@ -650,14 +720,28 @@ impl App {
 
     pub fn restore(&mut self, role: Option<&str>, cx: &mut Cx) {
         let id = self.active;
-        self.undo.push((id, self.pane().choices.clone()));
+        self.undo.push(Undo::Restored(id, self.pane().choices.clone()));
         let mut next = self.pane().choices.clone();
         match role { Some(role) => next.forget(role), None => next = Choices::default() }
         self.apply(id, next, cx);
     }
 
     pub fn undo(&mut self, cx: &mut Cx) {
-        if let Some((id, choices)) = self.undo.pop() { self.apply(id, choices, cx); }
+        match self.undo.pop() {
+            Some(Undo::Restored(id, choices)) => self.apply(id, choices, cx),
+            Some(Undo::Removed { pane, at, active }) if self.panes.len() < MAX_PANES => {
+                self.ease();
+                let id = pane.id;
+                // The others may have moved on to another page since.
+                pane.web.set_phone(self.device == Device::Mobile);
+                let url = self.panes[0].state.url.clone();
+                if !url.is_empty() && pane.state.url != url { pane.web.load(&url, self.access(&url).as_deref()); }
+                self.panes.insert(at.min(self.panes.len()), *pane);
+                if active { self.activate(id); }
+                self.tell_compare();
+            }
+            _ => {}
+        }
     }
 
     /// Replaces a pane's choices, on the page too.
@@ -742,11 +826,16 @@ impl App {
 
     // Styles a font lacks
 
-    pub fn missing_note(&self, slot: &Slot, family: &Family) -> Option<String> {
+    pub fn missing(&self, slot: &Slot, family: &Family) -> Vec<Variant> {
         let wanted = TypeSettings::wanted(&slot.variants, self.pane().choices.settings(&slot.id).weight);
         let mut missing: Vec<Variant> = wanted.into_iter().filter(|v| !family.variants.contains(v)).collect();
         missing.sort();
         missing.dedup();
+        missing
+    }
+
+    pub fn missing_note(&self, slot: &Slot, family: &Family) -> Option<String> {
+        let missing = self.missing(slot, family);
         let names: Vec<String> = missing.iter().map(|v| v.name()).collect();
         let list = match names.as_slice() {
             [] => return None,
@@ -762,13 +851,149 @@ impl App {
 
     pub fn current_format(&self) -> Format { self.format.unwrap_or(Format::suggested(&self.pane().stack)) }
     pub fn changed(&self) -> bool { self.pane().all_slots().iter().any(|s| self.pane().choices.changed(&s.id)) }
-    pub fn code(&self) -> String {
+    pub fn code(&self) -> String { self.code_as(self.current_format()) }
+    pub fn code_as(&self, format: Format) -> String {
+        if !self.changed() { return "Nothing changed yet.".into() }
         let pane = self.pane();
-        export::code(self.current_format(), &pane.all_slots(), &pane.choices, &pane.stack, &|id| self.family(id).cloned())
+        export::code(format, &pane.all_slots(), &pane.choices, &pane.stack, &|id| self.family(id).cloned())
     }
-    pub fn copy_code(&mut self, cx: &mut Cx) {
-        pasteboard::general().set(&[pasteboard::Item::Text(&self.code())]);
+    pub fn copy_code(&mut self, cx: &mut Cx) { self.copy(&self.code(), cx) }
+    pub fn copy(&mut self, words: &str, cx: &mut Cx) {
+        pasteboard::general().set(&[pasteboard::Item::Text(words)]);
         self.copied = true;
         self.copied_timer = Some(cx.after(Duration::from_secs(2), &self.me(), |this: &mut App, _| this.copied = false));
+    }
+
+    // The tab
+
+    /// What the tab is called: the page's title, its site, or its file.
+    pub fn title(&self) -> String {
+        let s = &self.panes[0].state;
+        if !s.title.is_empty() { return s.title.clone() }
+        if s.url.is_empty() { return "New Tab".into() }
+        if let Some(path) = s.url.strip_prefix("file://") { return path.rsplit('/').next().unwrap_or("Cambiar").to_string() }
+        s.host()
+    }
+
+    pub fn owns(&self, pane: u64) -> bool { self.panes.iter().any(|p| p.id == pane) }
+
+    fn ease(&mut self) { if !crate::welcome::still() { self.easing_until = Some(Instant::now() + Duration::from_millis(700)); } }
+
+    /// Keys with nothing else to go to. False if this one isn't used.
+    pub fn key(&mut self, chord: &str, cx: &mut Cx) -> bool {
+        match chord {
+            "up" if self.font_list => self.step_font(-1, cx),
+            "down" if self.font_list => self.step_font(1, cx),
+            "enter" if self.font_list => self.font_list = false,
+            "escape" if self.selecting_area => (self.selecting_area, self.area) = (false, None),
+            "escape" if self.picking => self.set_picking(false),
+            "escape" if self.font_list => self.font_list = false,
+            "escape" => cx.blur(),
+            "cmd-z" => self.undo(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    // Screenshots, of the active pairing
+
+    pub fn screenshot(&mut self, kind: Kind, cx: &mut Cx) {
+        if !self.has_page || self.failure.is_some() || self.capture.is_some() { return }
+        match kind {
+            Kind::Area => {
+                self.set_picking(false);
+                (self.selecting_area, self.area) = (true, None);
+            }
+            Kind::VisibleArea => self.shoot(None, cx),
+            Kind::EntirePage => {
+                static TOKEN: AtomicU64 = AtomicU64::new(1);
+                let token = TOKEN.fetch_add(1, Ordering::Relaxed);
+                self.capture = Some(Capture { token, pane: self.active, viewport: 0.0, total: 0.0, shots: vec![] });
+                self.pane().web.run(&shot::begin_script(token));
+                // A page that stops answering, or navigates away, doesn't leave this hanging.
+                self.capture_limit = Some(cx.after(Duration::from_secs(90), &self.me(), move |this: &mut App, cx| this.end_capture(token, Err("The page took too long.".into()), cx)));
+            }
+        }
+    }
+
+    pub fn capturing(&self) -> bool { self.capture.is_some() }
+
+    /// A dragged-out area, in the page's points on screen.
+    pub fn shoot_area(&mut self, cx: &mut Cx) {
+        let Some((a, b)) = self.area.take() else { return };
+        let r = Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs());
+        if r.w < 4.0 || r.h < 4.0 { return }
+        self.selecting_area = false;
+        self.shoot(Some(r), cx);
+    }
+
+    fn shoot(&mut self, rect: Option<Rect>, _: &mut Cx) {
+        let me = self.me();
+        shot::snapshot(self.pane().web.view(), rect, move |result, cx| {
+            if me.is_alive(cx) { me.update(cx, |this, cx| this.save_picture(result, cx)); }
+        });
+    }
+
+    /// The page has scrolled to the next screen of a whole-page screenshot.
+    fn screen_ready(&mut self, id: u64, m: &Value, _: &mut Cx) {
+        let (token, y) = (number(m, "token").unwrap_or(0.0) as u64, number(m, "y").unwrap_or(0.0));
+        let Some(c) = self.capture.as_mut().filter(|c| c.token == token && c.pane == id) else { return };
+        (c.viewport, c.total) = (number(m, "viewport").unwrap_or(1.0).max(1.0), number(m, "total").unwrap_or(1.0));
+        let me = self.me();
+        let Some(web) = self.find(id).map(|p| p.web.view()) else { return };
+        shot::snapshot(web, None, move |result, cx| {
+            if !me.is_alive(cx) { return }
+            me.update(cx, |this, cx| {
+                let Some(c) = this.capture.as_mut().filter(|c| c.token == token) else { return };
+                let image = match result { Ok(image) => image, Err(e) => return this.end_capture(token, Err(e), cx) };
+                // At the bottom, the page can't scroll any further.
+                let stuck = c.shots.last().is_some_and(|(last, _)| y <= *last + 0.5);
+                if !stuck { c.shots.push((y, image)); }
+                if stuck || y + c.viewport >= c.total - 1.0 {
+                    let picture = shot::stitch(c);
+                    return this.end_capture(token, picture, cx);
+                }
+                let (next, first, total) = (y + c.viewport, c.shots.len() == 1, c.total);
+                if let Some(p) = this.find(id) { p.web.run(&shot::next_script(token, next, first, total)); }
+            });
+        });
+    }
+
+    fn end_capture(&mut self, token: u64, result: Result<shot::Image, String>, cx: &mut Cx) {
+        let Some(c) = self.capture.take_if(|c| c.token == token) else { return };
+        self.capture_limit = None;
+        if let Some(p) = self.find(c.pane) { p.web.run(shot::END_SCRIPT); }
+        self.save_picture(result, cx);
+    }
+
+    fn save_picture(&mut self, result: Result<shot::Image, String>, cx: &mut Cx) {
+        let png = match result.and_then(|image| shot::png(&image).ok_or("The picture couldn’t be made into a PNG.".into())) {
+            Ok(png) => png,
+            Err(e) => return self.alert("Couldn’t Take the Screenshot", &e, cx),
+        };
+        // For checking the app without a panel.
+        if let Some(path) = std::env::var_os("CAMBIAR_CAPTURE_OUT") { let _ = std::fs::write(path, &png); return }
+        let host = self.pane().state.host();
+        let name = format!("{} {}.png", if host.is_empty() { "Cambiar" } else { &host }, shot::stamp());
+        let desktop = format!("{}/Desktop", std::env::var("HOME").unwrap_or_default());
+        cx.save_panel(SavePanel::new().name(&name).types(&["png"]).directory(desktop).sheet(), &self.me(), move |this: &mut App, e, cx| {
+            let Some(path) = e.paths.first() else { return };
+            match std::fs::write(path, &png) {
+                Ok(()) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    this.notice = Some(Notice {
+                        message: format!("Saved “{name}”"),
+                        problem: false,
+                        action: Some(("Show in Finder", NoticeAction::ShowInFinder(path.to_string_lossy().to_string()))),
+                    });
+                    this.notice_timer = Some(cx.after(Duration::from_secs(5), &this.me(), |this: &mut App, _| if this.notice.as_ref().is_some_and(|n| !n.problem) { this.notice = None }));
+                }
+                Err(e) => this.alert("Couldn’t Save the Screenshot", &e.to_string(), cx),
+            }
+        });
+    }
+
+    fn alert(&self, title: &str, why: &str, cx: &mut Cx) {
+        cx.alert(Alert::new(title).message(why).button("OK"), &self.me(), |_: &mut App, _, _| {});
     }
 }

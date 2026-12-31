@@ -35,6 +35,18 @@ fn write(path: &PathBuf, bytes: &[u8]) {
     }
 }
 
+/// A site's favicon, kept on disk.
+pub fn load_favicon(cx: &mut Cx, domain: &str, done: impl FnOnce(Option<PathBuf>, &mut Cx) + 'static) {
+    let url = format!("https://www.google.com/s2/favicons?domain={domain}&sz=64");
+    let path = cache_path(&url, false, "png");
+    let week = Some(Duration::from_secs(7 * 86_400));
+    fetch(cx, url, false, "png", week, Box::new(move |result, cx| {
+        let Ok(bytes) = result else { return done(None, cx) };
+        // The cache writes in the background: make sure it's there before it's drawn.
+        cx.spawn_app(move || { if !path.exists() { write(&path, &bytes); } path }, |path, cx| done(Some(path), cx));
+    }));
+}
+
 type Done<T> = Box<dyn FnOnce(Result<T, String>, &mut Cx)>;
 
 /// A file from the disk cache when it's younger than `fresh`, else from the network; an old copy

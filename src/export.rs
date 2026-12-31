@@ -17,6 +17,9 @@ impl Format {
             Format::Next => "Next.js",
         }
     }
+    pub fn key(self) -> &'static str {
+        match self { Format::Css => "css", Format::Variables => "variables", Format::Tailwind => "tailwind", Format::Next => "next" }
+    }
     /// The format that matches how the site sets its fonts.
     pub fn suggested(s: &SiteStack) -> Format {
         if s.platform.is_some() { Format::Css }

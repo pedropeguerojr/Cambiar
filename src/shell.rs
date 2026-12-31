@@ -71,7 +71,7 @@ impl Shell {
         let Some(window) = self.window else { return };
         if cx.windows().len() > 1 { return }
         let view = cx.new(Welcome::new());
-        let sheet = cx.window(Window::new("Welcome to Cambiar").size(620.0, 540.0).resizable(false).transparent_titlebar().hidden(), view);
+        let sheet = cx.window(Window::new("Welcome to Cambiar").size(640.0, 560.0).resizable(false).transparent_titlebar().hidden(), view);
         view.update(cx, |w, cx| w.start(view, sheet, cx));
         cx.begin_sheet(window, sheet);
     }

@@ -6,7 +6,7 @@ Try any font on any website, live, and see how it feels before you change a line
 
 Cambiar is a Mac app for designers. Open a site, choose its headlines or body text, and run through Google Fonts or the fonts on your Mac with the arrow keys. The page changes as you go. When something feels right, copy the code or hand it to your coding agent.
 
-![Cambiar changing the headline on apple.com from one font to the next, then comparing two fonts side by side](docs/images/demo.gif)
+![Cambiar with apple.com open, its headline set in Playfair Display, beside the list of fonts](docs/images/fonts.jpg)
 
 ## What it does
 

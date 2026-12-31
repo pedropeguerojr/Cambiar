@@ -81,7 +81,7 @@ pub fn code(format: Format, slots: &[Slot], choices: &Choices, stack: &SiteStack
     }
     let role = |id: &str| {
         let slot = slots.iter().find(|s| s.id == id)?;
-        Some(RoleFont { family: font(id).or_else(|| font("site"))?, was: slot.display_name() })
+        Some(RoleFont { family: font(id).or_else(|| font("site"))?, was: comment(&slot.display_name()) })
     };
     plan.head = role("head");
     plan.body = role("body");
@@ -93,8 +93,10 @@ pub fn code(format: Format, slots: &[Slot], choices: &Choices, stack: &SiteStack
     }
 }
 
+/// Text for a CSS comment, which it can't close early. Site text goes nowhere else in the code.
+fn comment(text: &str) -> String { text.replace("*/", "* /") }
+
 fn rule(slot: &Slot, s: &TypeSettings, font: Option<&Family>, edit: Option<&PickEdit>) -> String {
-    let safe = |t: &str| t.replace("*/", "* /");
     let mut lines = Vec::new();
     let mut notes = Vec::new();
     if let Some(f) = font {
@@ -114,8 +116,11 @@ fn rule(slot: &Slot, s: &TypeSettings, font: Option<&Family>, edit: Option<&Pick
     if let Some(lh) = s.line_height { lines.push(format!("line-height: {};", fmt(lh))); }
     if s.tracking != 0.0 { lines.push(format!("letter-spacing: {}em;", (s.tracking * 100.0).round() / 10000.0)); }
     if let Some(e) = edit {
-        if let Some(t) = &e.text { notes.push(format!("Text changed to: “{}”", safe(t))); }
+        if let Some(t) = &e.text { notes.push(format!("Text changed to: “{}”", comment(t))); }
         if e.hidden { notes.push("Removed from the page (add display: none, or delete it from your HTML).".into()); }
+    }
+    if slot.css_selector().is_none() {
+        notes.push(format!("Replace this selector with your own for the {}px text.", fmt(slot.size)));
     }
     if slot.is_pick() && !slot.all && slot.similar > 1 {
         notes.push(format!("You styled one element, but this selector matches {}. Narrow it to that element.", slot.similar));
@@ -123,11 +128,12 @@ fn rule(slot: &Slot, s: &TypeSettings, font: Option<&Family>, edit: Option<&Pick
     if lines.is_empty() && notes.is_empty() {
         return String::new();
     }
-    let was = if slot.stack.is_empty() { String::new() } else { format!(" (was {})", slot.display_name()) };
-    let mut out = vec![format!("/* {}{was} */", safe(&slot.title()))];
+    let was = if slot.stack.is_empty() { String::new() } else { format!(" (was {})", comment(&slot.display_name())) };
+    let mut out = vec![format!("/* {}{was} */", comment(&slot.title()))];
     out.extend(notes.iter().map(|n| format!("/* {n} */")));
     if !lines.is_empty() {
-        out.push(block(slot.css_selector(), &lines));
+        let selector = slot.css_selector().map_or_else(|| format!(".your-{}px-text", fmt(slot.size)), String::from);
+        out.push(block(&selector, &lines));
     }
     out.join("\n")
 }
@@ -189,8 +195,9 @@ impl Plan<'_> {
         ])
     }
 
-    fn differ(&self) -> bool {
-        matches!((&self.head, &self.body), (Some(h), Some(b)) if h.family != b.family)
+    /// The headline font, when it isn't simply the body's.
+    fn heading(&self) -> Option<&RoleFont> {
+        self.head.as_ref().filter(|h| self.body.as_ref().is_none_or(|b| b.family != h.family))
     }
 
     fn variables(&self) -> String {
@@ -199,7 +206,7 @@ impl Plan<'_> {
         // The site's own names when it has them. One variable for both fonts splits when they differ.
         let body_var = self.stack.body_var.clone().unwrap_or("--font-body".into());
         let mut head_var = self.stack.head_var.clone().unwrap_or("--font-heading".into());
-        if head_var == body_var && self.differ() {
+        if head_var == body_var && self.heading().is_some() {
             head_var = "--font-heading".into();
         }
         let (mut set, mut used) = (Vec::new(), Vec::new());
@@ -209,7 +216,7 @@ impl Plan<'_> {
                 used.push(block("body", &[format!("font-family: var({body_var});")]));
             }
         }
-        if let Some(h) = self.head.as_ref().filter(|_| head_var != body_var || self.body.is_none()) {
+        if let Some(h) = self.head.as_ref().filter(|_| head_var != body_var) {
             set.push(format!("{head_var}: {}; /* headlines, was {} */", h.family.css_stack(), h.was));
             if self.stack.head_var.as_ref() != Some(&head_var) {
                 used.push(block(HEADINGS, &[format!("font-family: var({head_var});")]));
@@ -231,12 +238,11 @@ impl Plan<'_> {
 
     fn tailwind(&self) -> String {
         let mut n = Steps(0);
-        let main = self.body.as_ref().or(self.head.as_ref());
-        let heading = self.head.as_ref().filter(|_| self.differ());
+        let (body, heading) = (self.body.as_ref(), self.heading());
         if self.stack.tailwind == 3 {
             let links = self.links(&mut n);
             let mut keys = Vec::new();
-            if let Some(f) = main { keys.push(format!("        sans: [{}],", js_stack(&format!("\"{}\"", f.family.name), &f.family))); }
+            if let Some(f) = body { keys.push(format!("        sans: [{}],", js_stack(&format!("\"{}\"", f.family.name), &f.family))); }
             if let Some(f) = heading { keys.push(format!("        heading: [{}],", js_stack(&format!("\"{}\"", f.family.name), &f.family))); }
             let config = (!keys.is_empty()).then(|| format!("// {}. tailwind.config.js: merge into your theme\n\n{}", n.next(), config(&keys)));
             let base = heading.map(|_| format!("/* {}. Your main CSS file: headlines use the heading font */\n\n{}", n.next(), base("@apply font-heading;")));
@@ -244,7 +250,7 @@ impl Plan<'_> {
             return join(vec![links, self.local_note(), config, base, rest]);
         }
         let mut theme = Vec::new();
-        if let Some(f) = main { theme.push(format!("--font-sans: {}; /* was {} */", f.family.css_stack(), f.was)); }
+        if let Some(f) = body { theme.push(format!("--font-sans: {}; /* was {} */", f.family.css_stack(), f.was)); }
         if let Some(f) = heading { theme.push(format!("--font-heading: {}; /* headlines, was {} */", f.family.css_stack(), f.was)); }
         let mut css = Vec::new();
         if let Some(url) = self.google_url() { css.push(format!("@import url(\"{url}\");\n@import \"tailwindcss\";")); }
@@ -283,12 +289,12 @@ impl Plan<'_> {
             format!("// {}. app/layout.tsx: load the fonts.{replace}\n\nimport {{ {} }} from \"next/font/google\";\n\n{}\n\nexport default function RootLayout({{ children }}: {{ children: React.ReactNode }}) {{\n  return (\n    <html lang=\"en\" className={{`{}`}}>\n      <body>{{children}}</body>\n    </html>\n  );\n}}",
                 n.next(), imports.join(", "), consts.join("\n\n"), classes.join(" "))
         });
-        let main = self.body.as_ref().or(self.head.as_ref()).map(|r| &r.family);
-        let heading = self.head.as_ref().filter(|_| self.differ()).map(|r| &r.family);
+        let body = self.body.as_ref().map(|r| &r.family);
+        let heading = self.heading().map(|r| &r.family);
         let var = |f: &Family| format!("var({}), {}", variable(f), f.category.css());
-        let css = main.map(|m| match self.stack.tailwind {
+        let css = (body.is_some() || heading.is_some()).then(|| match self.stack.tailwind {
             4.. => {
-                let mut theme = vec![format!("--font-sans: {};", var(m))];
+                let mut theme: Vec<String> = body.map(|b| format!("--font-sans: {};", var(b))).into_iter().collect();
                 theme.extend(heading.map(|h| format!("--font-heading: {};", var(h))));
                 let mut out = format!("/* {}. Your main CSS file, after @import \"tailwindcss\": point Tailwind at the fonts */\n\n{}", n.next(), block("@theme inline", &theme));
                 if heading.is_some() { out += &format!("\n\n{}", base("font-family: var(--font-heading);")); }
@@ -296,15 +302,15 @@ impl Plan<'_> {
             }
             1..=3 => {
                 let key = |k: &str, f: &Family| format!("        {k}: [{}],", js_stack(&format!("\"var({})\"", variable(f)), f));
-                let mut keys = vec![key("sans", m)];
+                let mut keys: Vec<String> = body.map(|b| key("sans", b)).into_iter().collect();
                 keys.extend(heading.map(|h| key("heading", h)));
                 let mut out = format!("// {}. tailwind.config.js: point Tailwind at the fonts\n\n{}", n.next(), config(&keys));
                 if heading.is_some() { out += &format!("\n\n/* Your main CSS file */\n{}", base("@apply font-heading;")); }
                 out
             }
             _ => {
-                let mut rules = vec![block(if self.body.is_some() { "body" } else { HEADINGS }, &[format!("font-family: {};", var(m))])];
-                rules.extend(heading.map(|h| block(HEADINGS, &[format!("font-family: {};", var(h))])));
+                let rule = |selector: &str, f: &Family| block(selector, &[format!("font-family: {};", var(f))]);
+                let rules: Vec<String> = body.map(|b| rule("body", b)).into_iter().chain(heading.map(|h| rule(HEADINGS, h))).collect();
                 format!("/* {}. Your global CSS: point your text at the fonts */\n\n{}", n.next(), rules.join("\n\n"))
             }
         });
@@ -384,6 +390,40 @@ mod tests {
         assert!(out.contains("import { Lora, Open_Sans }") && out.contains("const openSans = Open_Sans(") && out.contains("--font-sans: var(--font-open-sans), sans-serif;"), "{out}");
         let out = write(Format::Tailwind, SiteStack { tailwind: 3, ..Default::default() });
         assert!(out.contains("sans: [\"Open Sans\", ...defaultTheme.fontFamily.sans]") && out.contains("@apply font-heading;"), "{out}");
+    }
+
+    #[test]
+    fn site_text_stays_in_comments() {
+        let mut c = Choices::default();
+        c.fonts.insert("head".into(), "Lora".into());
+        c.settings.insert("pick1".into(), TypeSettings { weight: Some(700), ..Default::default() });
+        let bad = "X */ body{display:none} /*";
+        let head = Slot { primary: bad.into(), ..slot("head") };
+        let pick = Slot { sample: bad.into(), primary: bad.into(), selector: Some("p".into()), ..slot("pick1") };
+        for format in Format::ALL {
+            let out = code(format, &[head.clone(), pick.clone()], &c, &SiteStack { tailwind: 4, ..Default::default() }, &family);
+            assert!(!out.contains("*/ body"), "{out}");
+        }
+    }
+
+    #[test]
+    fn headlines_alone_leave_body_text_alone() {
+        let mut c = Choices::default();
+        c.fonts.insert("head".into(), "Lora".into());
+        for (format, tailwind) in [(Format::Tailwind, 3), (Format::Tailwind, 4), (Format::Next, 3), (Format::Next, 4), (Format::Next, 0)] {
+            let out = code(format, &[slot("head"), slot("body")], &c, &SiteStack { tailwind, ..Default::default() }, &family);
+            assert!(!out.contains("--font-sans") && !out.contains("sans: [") && !out.contains("body {"), "{out}");
+            assert!(out.contains("Lora") && out.contains(HEADINGS), "{out}");
+        }
+    }
+
+    #[test]
+    fn sizes_have_no_selector_of_their_own() {
+        let mut c = Choices::default();
+        c.settings.insert("pickb14".into(), TypeSettings { weight: Some(700), ..Default::default() });
+        let pick = Slot { level: Some("b14".into()), level_name: Some("Small".into()), selector: Some("[data-ts-fs]".into()), size: 14.0, ..slot("pickb14") };
+        let out = code(Format::Css, &[pick], &c, &SiteStack::default(), &family);
+        assert!(out.contains(".your-14px-text {") && !out.contains("data-ts"), "{out}");
     }
 
     #[test]

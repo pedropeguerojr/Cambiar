@@ -4,10 +4,12 @@ mod agent;
 mod app;
 mod export;
 mod fonts;
+mod mac;
 mod model;
 mod shell;
 mod shot;
 mod ui;
+mod update;
 mod web;
 mod welcome;
 mod widths;
@@ -35,6 +37,7 @@ coffee::app!(|cx| {
     let window = cx.window(if test.is_some() { window.activate(false) } else { window }, shell);
     shell.update(cx, |s, cx| s.start(shell, window, cx));
     agent::start(shell, cx);
+    update::start(shell, cx);
     match test {
         Some(url) => first.update(cx, |app, cx| app.load(&url, cx)),
         None => {
@@ -43,3 +46,14 @@ coffee::app!(|cx| {
         }
     }
 });
+
+#[cfg(test)]
+mod tests {
+    /// The version is written in three places; a release needs all of them to agree.
+    #[test]
+    fn versions_agree() {
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(include_str!("../bundle/Info.plist").contains(&format!("<key>CFBundleShortVersionString</key><string>{version}</string>")));
+        assert!(include_str!("../CHANGELOG.md").contains(&format!("## {version} (")));
+    }
+}

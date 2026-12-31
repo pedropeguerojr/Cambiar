@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- New welcome screens
+- Check for Updates, in the Cambiar menu and once a day
+- Tailwind and Next.js code for a headline font no longer changes the body font too
+- Code for a single body text size says where your own selector goes
+- Comparing works for a site on your Mac whose folder name has a space
+- A "Couldn't load" message goes away once the font loads
+- Security: websites can't put their own code into the code you copy, close the app with a bad message, or link to files on your Mac. Agents no longer get the part of an address after `?`
+
 ## 1.0.0 (December 31, 2026)
 
 The first release of Cambiar.

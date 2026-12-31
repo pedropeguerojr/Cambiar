@@ -19,20 +19,47 @@ cargo test --features mcp   # runs the tests
 |---|---|
 | `src/main.rs` | Starts the app and opens the window |
 | `src/shell.rs` | The window and its tabs |
-| `src/app.rs` | One tab's state and behavior: pages, pairings, fonts, selections, undo |
-| `src/ui.rs` | The interface and the menu bar |
+| `src/app/mod.rs` | One tab: its state, pairings and panels |
+| `src/app/pages.rs` | Opening pages, page widths, and what pages report back |
+| `src/app/choices.rs` | Choosing text and fonts, settings, undo, and putting them on the page |
+| `src/app/capture.rs` | Taking screenshots |
+| `src/ui/mod.rs` | The window's layout, toolbar, colors and small shared pieces |
+| `src/ui/panel.rs` | The left panel: Text, Pairings and Code |
+| `src/ui/page.rs` | The page or pages, and what floats over them |
+| `src/ui/inspector.rs` | Type settings and the font list |
+| `src/ui/menus.rs` | The menu bar |
 | `src/web.rs` | The web view, and the bridge to the injected script |
 | `src/injected.js` | Runs in each page: sorts text into roles, reports the original fonts, applies overrides |
 | `src/fonts.rs` | The Google Fonts catalog, downloads and cache, and installed fonts |
 | `src/export.rs` | Code export |
-| `src/shot.rs` | Screenshots |
+| `src/shot.rs` | Snapshots from WebKit, joined and saved as PNG |
 | `src/widths.rs` | The list of page widths |
 | `src/welcome.rs` | The welcome shown on first launch |
+| `src/update.rs` | Check for Updates |
 | `src/agent.rs` | Shares the choices in `~/Library/Application Support/Cambiar/agent-state.json` |
 | `src/bin/cambiar-mcp.rs` | The MCP server agents run, bundled in the app |
-| `src/model.rs` | Shared types |
+| `src/mac.rs` | Settings saved between launches, and Reduce Motion |
+| `src/model.rs` | Shared types, and the checks on what a page sends |
 
 `bundle/` holds the app's `Info.plist` and its icon, `AppIcon.icon`, which opens in Icon Composer. The icon's two letters are drawn from Playfair Display and Inter, both under the SIL Open Font License.
+
+## Where to change things
+
+- **A new export format:** add it to `Format` in `src/export.rs`. The menu picks it up; `FORMATS` and `TOOLS` in `src/bin/cambiar-mcp.rs` need it too.
+- **A new message from the page:** send it from `src/injected.js` and handle it in `App::message` in `src/app/pages.rs`.
+- **A new page width:** add it to `WIDTHS` in `src/model.rs`.
+- **Where updates come from:** `PROJECT` in `src/update.rs`.
+
+## Websites aren't trusted
+
+The injected script shares the page's own world, so any site can send the app the same messages. Keep these true:
+
+- Read messages through the helpers in `src/model.rs`. They cap lengths and refuse odd ids, selectors and variable names.
+- Site text goes into exported code only through `comment()` in `src/export.rs`.
+- Put values into scripts with `js()`.
+- Only a page on this Mac may link to files on it (`may_open` in `src/web.rs`).
+- Font files come only from Google's font server, with a size limit.
+- Agents get the page's address without anything after `?` or `#`.
 
 ## Things that will bite you
 
@@ -42,7 +69,7 @@ cargo test --features mcp   # runs the tests
 
 ## Release
 
-1. Set the version in `Cargo.toml` and `bundle/Info.plist`, and add it to `CHANGELOG.md`.
+1. Set the version in `Cargo.toml` and `bundle/Info.plist`, and add it to `CHANGELOG.md`. A test checks that they agree. Raise `CFBundleVersion` by one too.
 2. Run the tests, then `./build.sh --zip`.
 3. Open the built app and check it.
 4. Commit, then tag it: `git tag -a v1.2.3 -m "Cambiar 1.2.3"` and `git push origin main v1.2.3`.

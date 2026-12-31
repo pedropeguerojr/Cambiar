@@ -1,6 +1,7 @@
 //! One WKWebView and the bridge to the script injected into its pages.
 //! The page's messages and the web view's state reach the app as `WebEvent`s.
 
+use crate::model::file_path;
 use coffee::json::Value;
 use coffee::sys::objc::{ivar_get, ivar_set, send, send_super, Class, ClassBuilder, Id, Sel, Strong, NIL};
 use coffee::sys::{nsstring, string_from, CGPoint, CGRect};
@@ -60,6 +61,9 @@ pub struct WebState {
 }
 
 impl WebState {
+    /// The address as the address field shows it: a file by its path.
+    pub fn address(&self) -> String { file_path(&self.url).unwrap_or_else(|| self.url.clone()) }
+
     /// "example.com", without the www.
     pub fn host(&self) -> String {
         if self.url.starts_with("file:") { return String::new() }
@@ -146,8 +150,8 @@ impl WebView {
         // SAFETY: as above; NSURL initialisers return nil for what they can't parse.
         unsafe {
             if let Some(folder) = read_access {
-                let path = address.strip_prefix("file://").unwrap_or(address);
-                let url: Id = class!("NSURL").send(sel!("fileURLWithPath:"), (nsstring(path),));
+                let path = file_path(address).unwrap_or_else(|| address.to_string());
+                let url: Id = class!("NSURL").send(sel!("fileURLWithPath:"), (nsstring(&path),));
                 let folder: Id = class!("NSURL").send(sel!("fileURLWithPath:"), (nsstring(folder),));
                 let _: Id = send(self.view.id(), sel!("loadFileURL:allowingReadAccessToURL:"), (url, folder));
                 return true;
@@ -244,9 +248,9 @@ fn string(ns: Id) -> String {
 }
 
 thread_local! {
-    /// For each web view, the parts of it that have a control of the app's on top.
     /// The page width each web view lays out at, when it isn't its own.
     static VIEWPORT: RefCell<HashMap<usize, f32>> = RefCell::new(HashMap::new());
+    /// For each web view, the parts of it that have a control of the app's on top.
     static COVERED: RefCell<HashMap<usize, Vec<Rect>>> = RefCell::new(HashMap::new());
 }
 
@@ -360,38 +364,69 @@ fn fail(this: Id, error: Id, provisional: bool) {
     }
 }
 
-/// The address an action goes to, and whether it stays in the main frame.
-fn target(action: Id) -> (String, Id, bool) {
-    // SAFETY: WKNavigationAction properties; targetFrame is nil for a new window.
+/// Where a followed link goes.
+struct Target { url: String, request: Id, main: bool, allowed: bool }
+
+/// SAFETY: `action` is a live WKNavigationAction.
+unsafe fn target(action: Id) -> Target {
+    // SAFETY: WKNavigationAction properties; targetFrame is nil for a new window, and messages to
+    // nil answer nil.
     unsafe {
         let request: Id = send(action, sel!("request"), ());
         let url: Id = send(request, sel!("URL"), ());
         let url = if url.is_null() { String::new() } else { string(send(url, sel!("absoluteString"), ())) };
         let frame: Id = send(action, sel!("targetFrame"), ());
         let main = frame.is_null() || send(frame, sel!("isMainFrame"), ());
-        (url, request, main)
+        let source: Id = send(action, sel!("sourceFrame"), ());
+        let origin: Id = if source.is_null() { NIL } else { send(source, sel!("securityOrigin"), ()) };
+        let from = if origin.is_null() { String::new() } else { string(send(origin, sel!("protocol"), ())) };
+        let allowed = may_open(&from, &url);
+        Target { url, request, main, allowed }
     }
 }
 
+/// Only a page that is itself on this Mac may link to files here.
+fn may_open(from: &str, url: &str) -> bool {
+    let file = url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:"));
+    !file || from == "file"
+}
+
 extern "C" fn decide(this: Id, _: Sel, _: Id, action: Id, handler: *const c_void) {
+    const LINK: isize = 0;
     // SAFETY: a block's invoke pointer is its third word (after isa and the two 32-bit flags).
-    // WKNavigationActionPolicyAllow is 1.
     unsafe {
         let kind: isize = send(action, sel!("navigationType"), ());
-        let (url, _, main) = target(action);
-        if kind == 0 && main && !url.is_empty() {
-            emit(this, WebEvent::Link(url));
+        let to = target(action);
+        let allow = kind != LINK || to.allowed;
+        if allow && kind == LINK && to.main && !to.url.is_empty() {
+            emit(this, WebEvent::Link(to.url));
         }
         let invoke: extern "C" fn(*const c_void, isize) = std::mem::transmute(*(handler as *const *const c_void).add(2));
-        invoke(handler, 1);
+        // WKNavigationActionPolicyCancel is 0, Allow 1.
+        invoke(handler, allow as isize);
     }
 }
 
 /// Links that ask for a new window open in the same view.
 extern "C" fn create(this: Id, _: Sel, view: Id, _: Id, action: Id, _: Id) -> Id {
-    let (url, request, _) = target(action);
     // SAFETY: loads the action's own request.
-    let _: Id = unsafe { send(view, sel!("loadRequest:"), (request,)) };
-    emit(this, WebEvent::Link(url));
+    unsafe {
+        let to = target(action);
+        if to.allowed {
+            let _: Id = send(view, sel!("loadRequest:"), (to.request,));
+            emit(this, WebEvent::Link(to.url));
+        }
+    }
     NIL
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn websites_cannot_open_files() {
+        assert!(!may_open("https", "file:///Users/me/a.html") && !may_open("", "FILE:///a"));
+        assert!(may_open("file", "file:///Users/me/b.html") && may_open("https", "https://a.com/file:"));
+    }
 }

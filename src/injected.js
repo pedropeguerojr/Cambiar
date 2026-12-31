@@ -1,3 +1,5 @@
+// Runs in each page, in the page's own world: it needs the globals sites leave there. So the page
+// can see all of this and can send the same messages, and the app checks everything it's told.
 (() => {
   if (window.__ts) return;
   const SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','HEAD','META','LINK','TITLE','IFRAME',
@@ -220,7 +222,7 @@
     }
     // Body sizes that carry a real share of the text (not one stray label).
     const bs = stats.body.sizes, total = Object.values(bs).reduce((a, b) => a + b, 0);
-        const sizes = Object.entries(bs).filter(([, n]) => n >= Math.max(30, total * 0.015))
+    const sizes = Object.entries(bs).filter(([, n]) => n >= Math.max(30, total * 0.015))
       .map(([fs]) => parseFloat(fs)).sort((a, b) => b - a).slice(0, 6);
     if (sizes.length > 1) {
       // Named by size, the way type scales usually are (so a long footer doesn't become "Body").
@@ -388,19 +390,17 @@
   function describe(el) {
     let s = el.tagName.toLowerCase();
     const cls = [...el.classList]
-      .filter(c => /^[a-zA-Z_-][\w-]*$/.test(c) && !/\d{3,}/.test(c) && c.length < 40)
+      .filter(c => /^(-?[a-zA-Z_]|--)[\w-]*$/.test(c) && !/\d{3,}/.test(c) && c.length < 40)
       .slice(0, 2);
     return s + cls.map(c => '.' + CSS.escape(c)).join('');
   }
-
-  const directText = (el) => [...el.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim());
 
   // The element a click means: the nearest element with its own text, inside headline/body text.
   function textTarget(node) {
     let el = node && (node.nodeType === 1 ? node : node.parentElement);
     if (!el || el.closest('[data-ts-role="ui"]') || el.closest(CODE)) return null;
     for (let e = el, i = 0; e && i < 4; e = e.parentElement, i++) {
-      if (directText(e) && /^(head|body)$/.test(e.getAttribute('data-ts-role') || '')) return e;
+      if (directTextOf(e) && /^(head|body)$/.test(e.getAttribute('data-ts-role') || '')) return e;
     }
     return /^(head|body)$/.test(el.getAttribute('data-ts-role') || '') ? el : null;
   }

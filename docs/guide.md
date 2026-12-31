@@ -107,8 +107,9 @@ Cambiar has no account and collects nothing. It connects to:
 - the sites you open
 - Google Fonts, for the font list and the fonts you try
 - Google's icon service, for the icons of the three suggested sites
+- GitHub, once a day, to see whether there is a new version of Cambiar
 
-Downloaded fonts are kept in `~/Library/Caches/Cambiar`. Your current choices, including the page's address and any text you edited, are saved in `~/Library/Application Support/Cambiar/agent-state.json`, where a connected agent can read them.
+Downloaded fonts are kept in `~/Library/Caches/Cambiar`. Your current choices, including the page's address (without anything after `?`) and any text you edited, are saved in `~/Library/Application Support/Cambiar/agent-state.json`, where a connected agent can read them.
 
 ## Good to know
 

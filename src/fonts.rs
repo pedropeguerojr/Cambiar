@@ -14,6 +14,10 @@ use std::time::Duration;
 /// Safari's agent gets woff2 split by language, so only Latin has to be fetched.
 const SAFARI: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 const CATALOG: &str = "https://fonts.google.com/metadata/fonts";
+/// Where Google keeps the font files; its CSS shouldn't send Cambiar anywhere else.
+const FILES: &str = "https://fonts.gstatic.com/";
+/// No answer comes near this: the font list, the largest, is under 3 MB.
+const LARGEST: u64 = 32 << 20;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn cache_dir() -> PathBuf {
@@ -64,7 +68,7 @@ fn fetch(cx: &mut Cx, url: String, agent: bool, extension: &'static str, fresh: 
             if let (Some(bytes), true) = (&cached, current) {
                 return done(Ok(bytes.clone()), cx);
             }
-            let mut request = Request::get(&url).timeout(Duration::from_secs(20));
+            let mut request = Request::get(&url).timeout(Duration::from_secs(20)).max_bytes(LARGEST);
             if agent {
                 request = request.header("User-Agent", SAFARI);
             }
@@ -194,16 +198,15 @@ fn parse_css(css: &str) -> Vec<CssFace> {
                 (k.trim() == name).then(|| v.trim().to_string())
             })
         };
-        if let Some(src) = value("src") {
-            if let Some((url, _)) = src.split_once("url(").and_then(|(_, rest)| rest.split_once(')')) {
-                faces.push(CssFace {
-                    subset,
-                    url: url.trim_matches(|c| "'\" ".contains(c)).to_string(),
-                    weight: value("font-weight").unwrap_or("400".into()),
-                    style: value("font-style").unwrap_or("normal".into()),
-                    range: value("unicode-range"),
-                });
-            }
+        let src = value("src").unwrap_or_default();
+        if let Some((url, _)) = src.split_once("url(").and_then(|(_, rest)| rest.split_once(')')) {
+            faces.push(CssFace {
+                subset,
+                url: url.trim_matches(|c| "'\" ".contains(c)).to_string(),
+                weight: value("font-weight").unwrap_or("400".into()),
+                style: value("font-style").unwrap_or("normal".into()),
+                range: value("unicode-range"),
+            });
         }
         before = close;
     }
@@ -228,6 +231,12 @@ fn covers_latin(range: &str) -> bool {
     })
 }
 
+fn google_faces(css: &[u8]) -> Vec<CssFace> {
+    let mut faces = parse_css(&String::from_utf8_lossy(css));
+    faces.retain(|f| f.url.starts_with(FILES));
+    faces
+}
+
 /// The font files for `family` closest to the styles the page uses.
 pub fn load_faces(cx: &mut Cx, family: &Family, wanting: &[Variant], done: impl FnOnce(Result<Vec<Face>, String>, &mut Cx) + 'static) {
     let name = family.name.clone();
@@ -235,7 +244,7 @@ pub fn load_faces(cx: &mut Cx, family: &Family, wanting: &[Variant], done: impl 
     let url = format!("https://fonts.googleapis.com/css2?family={param}");
     fetch(cx, url, true, "css", Some(DAY), Box::new(move |css, cx| {
         let faces = match css {
-            Ok(css) => parse_css(&String::from_utf8_lossy(&css)),
+            Ok(css) => google_faces(&css),
             Err(e) => return done(Err(e), cx),
         };
         if faces.is_empty() {
@@ -243,9 +252,8 @@ pub fn load_faces(cx: &mut Cx, family: &Family, wanting: &[Variant], done: impl 
         }
         // The last file to arrive finishes the job; the first failure ends it.
         let left = faces.len();
-        type Finish = Box<dyn FnOnce(Result<Vec<Face>, String>, &mut Cx)>;
-        let gather: Rc<RefCell<(usize, Vec<Face>, Option<Finish>)>> =
-            Rc::new(RefCell::new((left, Vec::new(), Some(Box::new(done)))));
+        type Gather = (usize, Vec<Face>, Option<Done<Vec<Face>>>);
+        let gather: Rc<RefCell<Gather>> = Rc::new(RefCell::new((left, Vec::new(), Some(Box::new(done)))));
         for f in faces {
             let (gather, name) = (gather.clone(), name.clone());
             fetch(cx, f.url.clone(), true, "woff2", None, Box::new(move |bytes, cx| {
@@ -277,7 +285,7 @@ pub fn load_preview(cx: &mut Cx, name: &str, done: impl FnOnce(Option<PathBuf>, 
     let param = family_param(name, &[]);
     let url = format!("https://fonts.googleapis.com/css2?family={param}&text={param}");
     fetch(cx, url, false, "css", Some(DAY), Box::new(move |css, cx| {
-        let face = css.ok().and_then(|c| parse_css(&String::from_utf8_lossy(&c)).into_iter().next());
+        let face = css.ok().and_then(|c| google_faces(&c).into_iter().next());
         let Some(face) = face else { return done(None, cx) };
         let path = cache_path(&face.url, false, "ttf");
         fetch(cx, face.url, false, "ttf", None, Box::new(move |bytes, cx| {
@@ -310,7 +318,7 @@ pub fn installed() -> Vec<Family> {
             let manager: Id = class!("NSFontManager").send(sel!("sharedFontManager"), ());
             let mut names: Vec<String> = items(send(manager, sel!("availableFontFamilies"), ()))
                 .into_iter()
-                .map(|n| string_from(n))
+                .map(string_from)
                 .filter(|n| !n.starts_with('.') && !n.starts_with("LastResort"))
                 .collect();
             names.sort_by_key(|n| n.to_lowercase());
@@ -396,6 +404,13 @@ mod tests {
         assert_eq!(faces.len(), 1);
         assert_eq!((faces[0].url.as_str(), faces[0].weight.as_str(), faces[0].style.as_str()), ("https://a/2.woff2", "700", "normal"));
         assert!(covers_latin("U+0-FF") && covers_latin("U+00??") && !covers_latin("U+0400-045F"));
+    }
+
+    #[test]
+    fn only_google_files() {
+        let css = |url: &str| format!("@font-face {{ src: url({url}) format('woff2'); }}");
+        assert_eq!(google_faces(css("https://fonts.gstatic.com/s/a.woff2").as_bytes()).len(), 1);
+        assert!(google_faces(css("https://fonts.gstatic.com.evil.test/a.woff2").as_bytes()).is_empty());
     }
 
     #[test]

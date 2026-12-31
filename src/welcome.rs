@@ -2,9 +2,8 @@
 //! picture of the app. Skip is on the first page and Esc closes any of them. Help ▸ Welcome to
 //! Cambiar shows it again.
 
+use crate::mac::{self, still};
 use crate::ui::Theme;
-use coffee::sys::{nsstring, string_from};
-use coffee::sys::objc::{send, Id};
 use coffee::*;
 use std::time::{Duration, Instant};
 
@@ -38,32 +37,15 @@ pub struct Welcome {
     shown: usize,
 }
 
-fn defaults() -> Id {
-    // SAFETY: a class method without arguments.
-    unsafe { class!("NSUserDefaults").send(sel!("standardUserDefaults"), ()) }
-}
-pub fn seen() -> bool {
-    // SAFETY: NSUserDefaults with its documented types.
-    unsafe { send(defaults(), sel!("boolForKey:"), (nsstring(SEEN),)) }
-}
-pub fn saved_text(key: &str) -> String {
-    // SAFETY: NSUserDefaults with its documented types.
-    unsafe { let s: Id = send(defaults(), sel!("stringForKey:"), (nsstring(key),)); if s.is_null() { String::new() } else { string_from(s) } }
-}
-pub fn save_text(key: &str, text: &str) {
-    // SAFETY: as above.
-    unsafe { let _: () = send(defaults(), sel!("setObject:forKey:"), (nsstring(text), nsstring(key))); }
-}
-pub fn still() -> bool {
-    // SAFETY: NSWorkspace with its documented types.
-    unsafe {
-        let workspace: Id = class!("NSWorkspace").send(sel!("sharedWorkspace"), ());
-        send(workspace, sel!("accessibilityDisplayShouldReduceMotion"), ())
-    }
-}
+pub fn seen() -> bool { mac::saved_flag(SEEN) }
 
 impl Welcome {
-    pub fn new() -> Welcome { Welcome { sheet: None, page: 0, entering: 0.0, font: 0, picks: [0; 3], chosen: [false; 3], since: Instant::now(), dark: false, ease: if still() { Spring::NONE } else { GLIDE }, landed: still(), shown: PLAIN } }
+    pub fn new() -> Welcome {
+        Welcome {
+            sheet: None, page: 0, entering: 0.0, font: 0, picks: [0; 3], chosen: [false; 3], since: Instant::now(), dark: false,
+            ease: if still() { Spring::NONE } else { GLIDE }, landed: still(), shown: PLAIN,
+        }
+    }
 
     pub fn start(&mut self, me: Entity<Welcome>, sheet: WindowId, cx: &mut Cx) {
         self.sheet = Some(sheet);
@@ -101,8 +83,7 @@ impl Welcome {
     fn next(&mut self, cx: &mut Cx) { if self.page + 1 == PAGES { self.finish(cx) } else { self.go(self.page + 1, cx) } }
 
     fn finish(&mut self, cx: &mut Cx) {
-        // SAFETY: NSUserDefaults with its documented types.
-        unsafe { let _: () = send(defaults(), sel!("setBool:forKey:"), (true, nsstring(SEEN))); }
+        mac::save_flag(SEEN);
         if let Some(sheet) = self.sheet { cx.close_window(sheet); }
     }
 }

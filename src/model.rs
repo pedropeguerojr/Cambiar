@@ -63,6 +63,7 @@ impl Variant {
     }
 }
 
+#[allow(clippy::match_overlapping_arm)] // The first range that fits wins.
 pub fn weight_name(w: i32) -> &'static str {
     match w {
         ..150 => "Thin",
@@ -191,11 +192,27 @@ pub struct Slot {
 }
 
 impl Slot {
-    pub fn from_json(d: &Value, id: &str) -> Option<Slot> {
+    /// Headlines or body text, as the page's script reports them.
+    pub fn role(d: &Value) -> Option<Slot> {
+        let id = optional(d, "role").filter(|id| id == "head" || id == "body")?;
+        Some(Slot::from_json(d, id))
+    }
+
+    /// Text picked on the page. Refused without a selector that is only a selector: it ends up in
+    /// the exported code.
+    pub fn pick(d: &Value) -> Option<Slot> {
+        let id = optional(d, "id")?;
+        let valid = id.strip_prefix("pick").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'));
+        let slot = Slot::from_json(d, id);
+        let known = slot.level.as_deref().is_none_or(is_level);
+        (valid && known && slot.selector.as_deref().is_some_and(is_selector)).then_some(slot)
+    }
+
+    fn from_json(d: &Value, id: String) -> Slot {
         let stack = string(d, "stack");
-        Some(Slot {
-            id: d.get(id)?.as_str()?.to_string(),
-            primary: d.get("primary").and_then(Value::as_str).unwrap_or(&stack).to_string(),
+        Slot {
+            id,
+            primary: optional(d, "primary").unwrap_or(stack.clone()),
             stack,
             chars: int(d, "chars", 0),
             variants: strings(d, "variants").iter().filter_map(|k| Variant::parse(k)).collect(),
@@ -212,7 +229,7 @@ impl Slot {
             text: string(d, "text"),
             level: optional(d, "level"),
             level_name: optional(d, "levelName"),
-        })
+        }
     }
 
     pub fn is_site(&self) -> bool { self.id == "site" }
@@ -225,7 +242,7 @@ impl Slot {
             "body" => "All Body Text".into(),
             _ => match (&self.level, &self.level_name) {
                 (Some(_), Some(name)) => name.clone(),
-                (Some(level), None) => format!("Heading {}", &level[1..]),
+                (Some(level), None) => format!("Heading {}", level.trim_start_matches('h')),
                 _ if self.sample.is_empty() => self.selector.clone().unwrap_or("Selection".into()),
                 _ => format!("“{}”", self.sample),
             },
@@ -246,12 +263,15 @@ impl Slot {
         format!("{kind} · {}px", fmt(self.size))
     }
 
-    pub fn css_selector(&self) -> &str {
+    /// The CSS selector for this in the site's own code. A body size has none: Cambiar finds that
+    /// text by labels it adds to the page itself.
+    pub fn css_selector(&self) -> Option<&str> {
         match self.id.as_str() {
-            "site" => "body, h1, h2, h3, h4, h5, h6, button, input, select, textarea",
-            "head" => "h1, h2, h3, h4, h5, h6",
-            "body" => "body",
-            _ => self.selector.as_deref().unwrap_or("*"),
+            "site" => Some("body, h1, h2, h3, h4, h5, h6, button, input, select, textarea"),
+            "head" => Some("h1, h2, h3, h4, h5, h6"),
+            "body" => Some("body"),
+            _ if self.level.as_deref().is_some_and(|l| l.starts_with('b')) => None,
+            _ => self.selector.as_deref(),
         }
     }
 
@@ -331,14 +351,57 @@ pub fn fmt(v: f64) -> String { format!("{}", (v * 100.0).round() / 100.0) }
 
 pub fn js(s: &str) -> String { Value::String(s.to_string()).to_string() }
 
+// Reading what a page sent. Any website can send these messages itself, so nothing here may trust
+// their shape: a missing or odd value reads as absent.
+
+/// The most characters kept of any one string.
+const LONGEST: usize = 2000;
+
 pub fn string(d: &Value, key: &str) -> String { optional(d, key).unwrap_or_default() }
-pub fn optional(d: &Value, key: &str) -> Option<String> { Some(d.get(key)?.as_str()?.to_string()) }
+pub fn optional(d: &Value, key: &str) -> Option<String> {
+    Some(d.get(key)?.as_str()?.chars().filter(|c| !c.is_control()).take(LONGEST).collect())
+}
 pub fn number(d: &Value, key: &str) -> Option<f64> { d.get(key)?.as_f64() }
 pub fn int(d: &Value, key: &str, missing: i64) -> i64 { number(d, key).map_or(missing, |n| n as i64) }
 /// NSJSONSerialization writes JavaScript's true as true, or as 1 where it lost the type.
 pub fn flag(d: &Value, key: &str) -> bool {
     d.get(key).is_some_and(|v| v.as_bool().unwrap_or(v.as_f64() == Some(1.0)))
 }
+/// A text style's key: a heading level ("h2") or a body size ("b16").
+pub fn is_level(key: &str) -> bool {
+    match key.split_at_checked(1) {
+        Some(("h", n)) => matches!(n, "1" | "2" | "3" | "4" | "5" | "6"),
+        Some(("b", n)) => is_size(n),
+        _ => false,
+    }
+}
+fn is_size(n: &str) -> bool { !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '.') }
+fn is_name(s: &str) -> bool { !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') }
+
+/// The two kinds of selector the page's script writes: a tag with classes ("a.nav-link"), or a
+/// body size.
+fn is_selector(s: &str) -> bool {
+    let size = s.strip_prefix(r#"[data-ts-role="body"][data-ts-txt][data-ts-fs=""#).and_then(|s| s.strip_suffix(r#""]"#));
+    size.is_some_and(is_size) || s.split('.').all(is_name)
+}
+
+/// The path in a file:// address: "file:///My%20Site/a.html#top" is "/My Site/a.html".
+pub fn file_path(url: &str) -> Option<String> {
+    let path = url.strip_prefix("file://")?.split(['?', '#']).next()?;
+    let (mut out, mut rest) = (Vec::new(), path.as_bytes());
+    while let [first, tail @ ..] = rest {
+        let hex = |i: usize| tail.get(i).and_then(|b| (*b as char).to_digit(16));
+        match (first, hex(0), hex(1)) {
+            (b'%', Some(a), Some(b)) => { out.push((a * 16 + b) as u8); rest = &tail[2..]; }
+            _ => { out.push(*first); rest = tail; }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The name of a CSS variable, and nothing else.
+pub fn variable(d: &Value, key: &str) -> Option<String> { optional(d, key).filter(|v| v.starts_with("--") && is_name(v)) }
+
 fn strings(d: &Value, key: &str) -> Vec<String> {
     d.get(key).and_then(Value::as_array).unwrap_or(&[]).iter().filter_map(|v| v.as_str().map(String::from)).collect()
 }
@@ -346,6 +409,37 @@ fn strings(d: &Value, key: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pick(json: &str) -> Option<Slot> { Slot::pick(&Value::parse(json).unwrap()) }
+
+    #[test]
+    fn picks_are_checked() {
+        assert_eq!(pick(r#"{"id":"pick1","label":"a.nav-link.big","sample":"Hi"}"#).unwrap().title(), "“Hi”");
+        let size = pick(r#"{"id":"pickb16.5","level":"b16.5","levelName":"Body","label":"[data-ts-role=\"body\"][data-ts-txt][data-ts-fs=\"16.5\"]"}"#);
+        assert_eq!(size.unwrap().title(), "Body");
+        assert_eq!(pick(r#"{"id":"pickh2","level":"h2","label":"h2"}"#).unwrap().title(), "Heading 2");
+        for bad in [
+            r#"{"id":"pick1"}"#,
+            r#"{"id":"head","label":"h1"}"#,
+            r#"{"id":"pick1","label":"p{} body{display:none} p"}"#,
+            r#"{"id":"pick1","label":"p","level":""}"#,
+            r#"{"id":"pick1","label":"p","level":"é"}"#,
+        ] { assert_eq!(pick(bad), None, "{bad}"); }
+    }
+
+    #[test]
+    fn only_variable_names_are_variables() {
+        let v = |name: &str| variable(&Value::Object(vec![("v".into(), Value::String(name.into()))]), "v");
+        assert_eq!(v("--font-sans").as_deref(), Some("--font-sans"));
+        assert!(v("--x:0} body{color:red").is_none() && v("color").is_none());
+    }
+
+    #[test]
+    fn file_addresses_become_paths() {
+        assert_eq!(file_path("file:///My%20Site/caf%C3%A9.html#top").as_deref(), Some("/My Site/café.html"));
+        assert_eq!(file_path("file:///100%/a%2").as_deref(), Some("/100%/a%2"));
+        assert_eq!(file_path("https://a.com"), None);
+    }
 
     #[test]
     fn widths_find_their_device() {

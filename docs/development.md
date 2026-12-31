@@ -45,9 +45,11 @@ cargo test --features mcp   # runs the tests
 1. Set the version in `Cargo.toml` and `bundle/Info.plist`, and add it to `CHANGELOG.md`.
 2. Run the tests, then `./build.sh --zip`.
 3. Open the built app and check it.
+4. Commit, then tag it: `git tag -a v1.2.3 -m "Cambiar 1.2.3"` and `git push origin main v1.2.3`.
+5. On GitHub, draft a release from the tag and attach the zip.
 
 The app is signed for local use only. Before giving it to other people, sign it with a Developer ID certificate and have Apple notarize it; otherwise macOS blocks it the first time, and they have to allow it in **System Settings ▸ Privacy & Security**.
 
 ## History
 
-Version 1 was written in SwiftUI. Its last commit is `81f02a4`.
+Cambiar began as a SwiftUI prototype, rebuilt in Rust before 1.0. The prototype's last commit is `81f02a4`.

@@ -1,22 +1,16 @@
 # Changelog
 
-## 2.0.0 (December 31, 2026)
+## 1.0.0 (December 31, 2026)
 
-Cambiar is rebuilt from the ground up in Rust with Coffee, with everything version 1 did.
+The first release of Cambiar.
 
-### New
-
-- One button, or ⌘\, hides everything around the page and brings it back
-- Page widths: common devices, a custom width you type, and your own saved widths
-- ⌘Z brings back a pairing you removed
-- An app icon
-
-### Changed
-
-- Panels, pages and pairings ease into place
-- The desktop, tablet and phone switch has a glass bubble that slides between them
-- Picking text on the page opens the type settings
-
-## 1.0
-
-The original SwiftUI app: live font swapping, pairings, tabs, screenshots, code export and AI agent sharing.
+- Try Google Fonts, or the fonts on your Mac, live on any website
+- Change the entire site, headlines, body text, one size, or any text you click
+- Adjust size, weight, line height and letter spacing
+- Compare up to four pairings side by side
+- Check desktop, tablet and phone layouts, common devices, or any width you type
+- Hide everything around the page with one button or ⌘\
+- Work in tabs, each with its own page and fonts
+- Take screenshots of the whole page, the visible part, or an area
+- Export CSS, CSS variables, Tailwind or Next.js code
+- Let Claude Code, Codex or Cursor read your choices and apply them

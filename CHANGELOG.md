@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Source available under the PolyForm Perimeter License
 - New welcome screens
 - Check for Updates, in the Cambiar menu and once a day
 - Tailwind and Next.js code for a headline font no longer changes the body font too

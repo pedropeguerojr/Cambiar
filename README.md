@@ -55,3 +55,7 @@ The [guide](docs/guide.md) covers everything else, including [keyboard shortcuts
 ## Made with Coffee
 
 Cambiar is made with [Coffee](https://instant.coffee), a Rust framework for native apps.
+
+## License
+
+Cambiar is source available under the [PolyForm Perimeter License](LICENSE), with two short additions. You can use it for anything, including paid client work, and read or change the code. You can't use it to make a product that competes with Cambiar, even a free one. The Cambiar name and icon aren't included, and Coffee has its own license.

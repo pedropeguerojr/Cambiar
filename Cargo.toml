@@ -4,6 +4,7 @@ version = "1.0.0"
 edition = "2024"
 description = "Try any font on any website, live"
 repository = "https://github.com/pedropeguerojr/cambiar"
+license-file = "LICENSE"
 publish = false
 
 [dependencies]

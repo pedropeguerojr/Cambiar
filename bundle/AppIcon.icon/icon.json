@@ -1,0 +1,80 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "display-p3:0.36,0.60,1.0,1.0",
+      "display-p3:0.10,0.27,0.90,1.0"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1
+      }
+    }
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "serif-half.svg",
+          "name": "serif-half",
+          "glass": true,
+          "fill": {
+            "solid": "extended-gray:1.0,1.0"
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "sans-half.svg",
+          "name": "sans-half",
+          "glass": true,
+          "fill": {
+            "linear-gradient": [
+              "display-p3:1.0,0.86,0.42,1.0",
+              "display-p3:1.0,0.70,0.24,1.0"
+            ],
+            "orientation": {
+              "start": {
+                "x": 0.5,
+                "y": 0.2
+              },
+              "stop": {
+                "x": 0.5,
+                "y": 0.8
+              }
+            }
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.08
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

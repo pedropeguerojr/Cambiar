@@ -133,7 +133,14 @@ impl SiteStack {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Device { Desktop, Tablet, Mobile }
+pub enum Device { Desktop, Tablet, Mobile, Custom(u32) }
+
+/// Widths to choose from, by the devices that have them.
+pub const WIDTHS: [&[(&str, u32)]; 3] = [
+    &[("Small Android", 360), ("iPhone SE", 375), ("iPhone 14", 390), ("iPhone 17", 402), ("iPhone 17 Pro Max", 440)],
+    &[("iPad mini", 744), ("iPad Air 11″", 820), ("iPad Pro 13″", 1032)],
+    &[("Small Laptop", 1280), ("Laptop", 1440), ("Large Display", 1920)],
+];
 
 impl Device {
     pub const ALL: [(Device, &'static str, &'static str); 3] = [
@@ -148,8 +155,14 @@ impl Device {
             Device::Desktop => comparing.then_some(1280.0),
             Device::Tablet => Some(820.0),
             Device::Mobile => Some(390.0),
+            Device::Custom(w) => Some(w as f32),
         }
     }
+    /// A width of one's own, or the device it belongs to.
+    pub fn of_width(width: u32) -> Device {
+        match width.clamp(240, 3840) { 820 => Device::Tablet, 390 => Device::Mobile, w => Device::Custom(w) }
+    }
+    pub fn is_phone(self) -> bool { self.viewport(false).is_some_and(|w| w < 600.0) }
 }
 
 /// Text that can have its own font: "site", "head", "body", or something picked ("pick3").
@@ -328,4 +341,17 @@ pub fn flag(d: &Value, key: &str) -> bool {
 }
 fn strings(d: &Value, key: &str) -> Vec<String> {
     d.get(key).and_then(Value::as_array).unwrap_or(&[]).iter().filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widths_find_their_device() {
+        assert_eq!(Device::of_width(820), Device::Tablet);
+        assert_eq!(Device::of_width(1100).viewport(false), Some(1100.0));
+        assert_eq!(Device::of_width(5), Device::Custom(240));
+        assert!(Device::of_width(430).is_phone() && !Device::of_width(744).is_phone() && !Device::Desktop.is_phone());
+    }
 }

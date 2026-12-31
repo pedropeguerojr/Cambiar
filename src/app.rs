@@ -40,6 +40,8 @@ pub struct Pane {
 /// Web views report by pane, so panes are numbered across every tab.
 static NEXT_PANE: AtomicU64 = AtomicU64::new(1);
 
+pub fn saved_widths() -> Vec<u32> { crate::welcome::saved_text("pageWidths").split(',').filter_map(|w| w.parse().ok()).collect() }
+
 /// What ⌘Z takes back.
 enum Undo {
     Restored(u64, Choices),
@@ -108,6 +110,17 @@ pub struct App {
     pub section: Section,
     pub show_panel: bool,
     pub show_inspector: bool,
+    /// The panels to bring back, left and right, after showing only the page.
+    tucked: (bool, bool),
+    /// The panels as last drawn, to ease from.
+    drawn: (bool, bool),
+    settle: Option<Timer>,
+    drawn_in: Size,
+    /// Page widths the user keeps in the widths menu.
+    pub widths: Vec<u32>,
+    /// The room for each page, as last drawn.
+    pub room: f32,
+    pub widths_open: Option<PopoverId>,
     pub picking: bool,
     pub notice: Option<Notice>,
     pub failure: Option<String>,
@@ -161,6 +174,13 @@ impl App {
             section: Section::Text,
             show_panel: true,
             show_inspector: true,
+            tucked: (false, false),
+            drawn: (true, true),
+            settle: None,
+            drawn_in: Size::default(),
+            widths: saved_widths(),
+            room: 0.0,
+            widths_open: None,
             picking: false,
             notice: None,
             failure: None,
@@ -206,6 +226,8 @@ impl App {
             favicons: other.favicons.clone(),
             show_panel: other.show_panel,
             show_inspector: other.show_inspector,
+            tucked: other.tucked,
+            drawn: (other.show_panel, other.show_inspector),
             ..App::new()
         }
     }
@@ -287,7 +309,7 @@ impl App {
         // What was picked belongs to the other page's elements.
         pane.choices = self.pane().choices.clone();
         for pick in &self.pane().picks { pane.choices.forget(&pick.id); }
-        pane.web.set_phone(self.device == Device::Mobile);
+        pane.web.set_phone(self.device.is_phone());
         pane.web.load(&self.pane().state.url, self.access(&self.pane().state.url).as_deref());
         self.active = pane.id;
         self.selected = "site".into();
@@ -418,7 +440,40 @@ impl App {
         self.ease();
         self.device = device;
         // The phone's user agent applies from the next load; the page reflows to the width now.
-        for p in &self.panes { p.web.set_phone(device == Device::Mobile); }
+        for p in &self.panes { p.web.set_phone(device.is_phone()); }
+    }
+
+    /// The width pages are laid out at, given the room there is for each.
+    pub fn page_width(&self, room: f32) -> u32 { self.device.viewport(self.comparing()).unwrap_or(room).round() as u32 }
+
+    /// The list of page widths, under its arrow; `custom` goes straight to typing one.
+    pub fn open_widths(&mut self, custom: bool, cx: &mut Cx) {
+        // A click on the arrow while the list is open closes it, and it's still on its way out.
+        if self.widths_open.is_some() { return }
+        self.widths = saved_widths();
+        let Some(anchor) = cx.anchor("widths") else { return };
+        let list = cx.new(crate::widths::Widths::new(self.me(), custom || (matches!(self.device, Device::Custom(_)) && !self.listed())));
+        let id = cx.popover(Popover::new(anchor, Edge::Bottom), list);
+        list.update(cx, |list, _| list.id = Some(id));
+        self.widths_open = Some(id);
+        cx.on_popover_closed(id, &self.me(), move |this: &mut App, _| if this.widths_open == Some(id) { this.widths_open = None });
+    }
+
+    /// Whether the width in use is one in the list.
+    pub fn listed(&self) -> bool {
+        let now = self.page_width(self.room);
+        self.widths.contains(&now) || WIDTHS.iter().any(|sizes| sizes.iter().any(|s| s.1 == now))
+    }
+
+    /// Keeps a width in the menu, or takes it out.
+    pub fn keep_width(&mut self, width: u32, keep: bool) {
+        // Another tab may have changed the list.
+        self.widths = saved_widths();
+        self.widths.retain(|w| *w != width);
+        if keep { self.widths.push(width); }
+        self.widths.sort();
+        let list: Vec<String> = self.widths.iter().map(u32::to_string).collect();
+        crate::welcome::save_text("pageWidths", &list.join(","));
     }
 
     // What pages report
@@ -493,7 +548,8 @@ impl App {
                     None => pane.picks.push(slot),
                 }
                 self.set_picking(false);
-                (self.section, self.show_panel) = (Section::Text, true);
+                // What was picked is styled on the right, even if only the page was showing.
+                (self.section, self.show_panel, self.show_inspector) = (Section::Text, true, true);
             }
             "shot" => self.screen_ready(id, m, cx),
             "pickCancel" => self.set_picking(false),
@@ -733,7 +789,7 @@ impl App {
                 self.ease();
                 let id = pane.id;
                 // The others may have moved on to another page since.
-                pane.web.set_phone(self.device == Device::Mobile);
+                pane.web.set_phone(self.device.is_phone());
                 let url = self.panes[0].state.url.clone();
                 if !url.is_empty() && pane.state.url != url { pane.web.load(&url, self.access(&url).as_deref()); }
                 self.panes.insert(at.min(self.panes.len()), *pane);
@@ -894,6 +950,42 @@ impl App {
         }
         true
     }
+
+    // Panels
+
+    pub fn only_page(&self) -> bool { !self.show_panel && !self.show_inspector }
+
+    /// Hides everything around the page, or brings back what was there. A panel that came back by
+    /// itself in between doesn't make this forget the other one.
+    pub fn toggle_only_page(&mut self) {
+        if self.only_page() {
+            let back = std::mem::take(&mut self.tucked);
+            (self.show_panel, self.show_inspector) = if back == (false, false) { (true, true) } else { back };
+        } else {
+            self.tucked = (self.show_panel || self.tucked.0, self.show_inspector || self.tucked.1);
+            (self.show_panel, self.show_inspector) = (false, false);
+        }
+    }
+    /// Whether things are easing to a new layout. However a panel was shown or hidden, it starts
+    /// here; one on its way out stays drawn until it's gone.
+    pub fn easing(&mut self, cx: &mut Cx) -> bool {
+        let shown = (self.show_panel, self.show_inspector);
+        if std::mem::replace(&mut self.drawn, shown) != shown {
+            self.ease();
+            self.settle = Some(cx.after(Duration::from_millis(720), &self.me(), |this: &mut App, _| this.easing_until = None));
+        }
+        self.easing_until.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// How things move this time. Coffee eases only from places it saw while there was a transition,
+    /// so at rest there's one too short to see; none at all while the window is resized.
+    pub fn motion(&mut self, window: Size, cx: &mut Cx) -> (bool, Spring) {
+        let resized = std::mem::replace(&mut self.drawn_in, window) != window;
+        let easing = self.easing(cx);
+        (easing, if easing { Spring { duration: 0.42, damping: 1.0 } } else if resized { Spring::NONE } else { Spring { duration: 0.001, damping: 1.0 } })
+    }
+    pub fn toggle_panel(&mut self) { self.show_panel ^= true; self.tucked.0 = false; }
+    pub fn toggle_inspector(&mut self) { self.show_inspector ^= true; self.tucked.1 = false; }
 
     // Screenshots, of the active pairing
 

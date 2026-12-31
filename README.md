@@ -1,96 +1,49 @@
+<p align="center"><img src="docs/images/icon.png" width="128" alt="Cambiar icon: a letter a, half serif and half sans"></p>
+
 # Cambiar
 
-A macOS app for trying Google Fonts, or the fonts installed on your Mac, on any live website. Open a site, pick **Headlines** or **Body**, and step through fonts with ↑/↓. The page updates as you go. Adjust size, line height and letter spacing, compare pairings side by side, check desktop, tablet and phone layouts, then copy the code.
+Try any font on any website, live, and see how it feels before you change a line of code.
 
-Made with [Coffee](https://instant.coffee).
+Cambiar is a Mac app for designers. Open a site, choose its headlines or body text, and run through Google Fonts or the fonts on your Mac with the arrow keys. The page changes as you go. When something feels right, copy the code or hand it to your coding agent.
 
-## Features
+![Cambiar with a café site open, its headlines set in Fraunces](docs/images/fonts.png)
 
-- Loads any URL, including `localhost` dev servers and local HTML files
-- **Entire Site, Headlines and Body** each take their own font and weight; headlines and body also take size, line height and letter spacing
-- **Heading levels and body sizes**: style H1, H2 or a single body size on its own, on top of the Headlines or Body settings
-- Google Fonts and your installed fonts, each name shown in its own typeface, with search and categories
-- **Pairings**: show the same page 2–4 times, each with its own fonts. Scrolling and following links keep them together
-- **Select text**: click any text on the page to style, rewrite or delete it, for that one text or every element like it. Restore puts it back
-- **Desktop / Tablet / Mobile** layouts
-- **Code**: plain CSS, CSS variables, Tailwind or Next.js, ready to paste
-- **AI agents**: Claude Code, Codex and Cursor can read the fonts you picked and apply them in your code
-- **Screenshots** of the entire page, the visible area or an area you drag out, saved as PNG
-- **Tabs**, each with its own page, pairings and choices
-- Works on sites with strict Content Security Policy
-- Light and dark mode
+## What it does
 
-## Connect an AI agent
+- **Swap fonts live** on any site, including `localhost` and HTML files on your Mac
+- **Go as broad or as fine as you like**: the entire site, headlines, body text, one heading level, or any text you click
+- **Adjust** size, weight, line height and letter spacing
+- **Compare** up to four pairings side by side, scrolling together
+- **Check any screen size**: desktop, tablet, phone, common devices, or a width you type
+- **Clear the view** with ⌘\ to see only the page
+- **Take screenshots** of the whole page, the visible part, or an area you drag out
+- **Export** CSS, CSS variables, Tailwind or Next.js code, matched to how the site loads its fonts
+- **Hand off** to Claude Code, Codex or Cursor, which can read your choices and apply them
 
-Choose **Type ▸ Connect an AI Agent…** and copy the setup for your agent. For Claude Code, it's one command:
+![Two pairings of the same page side by side](docs/images/pairings.png)
 
-```bash
-claude mcp add --scope user cambiar -- '/path/to/Cambiar.app/Contents/MacOS/cambiar-mcp'
-```
+## Install
 
-Then ask your agent to "apply the fonts I picked in Cambiar." It can read your choices (fonts, sizes, spacing, CSS selectors, and text you edited) but can't change Cambiar. The tools are `get_current_fonts`, `get_selections` and `get_export`. If you move the app, add it again.
+You need a Mac with Apple silicon and macOS 26 or later. Cambiar is built from source:
 
-## Requirements
+1. Install [Rust](https://rustup.rs), Xcode, and the `coffee` command ([how to](https://github.com/Cafekery/Coffee)).
+2. In the project's folder, run:
 
-- macOS 26 or later
-- To build: [Rust](https://rustup.rs) and the `coffee` command (see [Coffee's guide](https://github.com/Cafekery/Coffee))
+   ```bash
+   ./build.sh
+   ```
 
-## Build
+3. Drag `build/Cambiar.app` to your Applications folder.
 
-```bash
-./build.sh
-open build/Cambiar.app
-```
+## Start here
 
-To work on it, run `coffee dev`: saved changes appear in the open window.
+1. Type a web address at the top and press Return.
+2. Choose **All Headlines** on the left.
+3. Click the font on the right, then press ↑ and ↓.
+4. Press ⌘E for the code.
 
-## Keyboard shortcuts
+The [guide](docs/guide.md) covers everything else, including [keyboard shortcuts](docs/guide.md#keyboard-shortcuts) and [connecting an AI agent](docs/guide.md#connect-an-ai-agent). What changed in each version is in the [changelog](CHANGELOG.md), and [development notes](docs/development.md) explain how the code fits together.
 
-| Shortcut | Action |
-|---|---|
-| ⌘T / ⌘W | New tab / close tab |
-| ⌃Tab / ⌃⇧Tab | Next / previous tab |
-| ⌘O / ⌘L | Open a local site / focus the address bar |
-| ⌘1 / ⌘2 / ⌘3 | Entire site / headlines / body text |
-| ↑ / ↓ | Previous / next font (font list open) |
-| ⌥⌘↑ / ⌥⌘↓ | Previous / next font, without opening the list |
-| ⌘+ / ⌘− | Bigger / smaller |
-| ⌘E | Show the code |
-| ⌘Z | Undo a restore or a removed pairing |
-| ⌘R, ⌘[ / ⌘] | Reload, back / forward |
-| ⌥⌘1 / ⌥⌘2 / ⌥⌘3 | Text / Pairings / Code panel |
-| ⌃⌘S / ⌃⌘I | Show or hide the panel / type settings |
-| ⌃⌘1 / ⌃⌘2 / ⌃⌘3 | Desktop / tablet / mobile layout |
-| ⇧⌘P | Select text on the page (Esc to cancel) |
-| ⇧⌘C / ⇧⌘N | Compare pairings on or off / add a pairing |
-| ⌥⌘→ / ⌥⌘← | Next / previous pairing |
-| ⇧⌘R | Rescan the page's text |
+## Made with Coffee
 
-## How it works
-
-| File | Role |
-|---|---|
-| `src/main.rs` | Starts the app and opens the window |
-| `src/shell.rs` | The window and its tabs |
-| `src/app.rs` | One tab's state and behavior: pages, pairings, fonts, selections, undo |
-| `src/ui.rs` | The interface and the menu bar |
-| `src/web.rs` | The web view, and the bridge to the injected script |
-| `src/injected.js` | Runs in each page: sorts text into roles, reports the original fonts, applies overrides |
-| `src/fonts.rs` | The Google Fonts catalog, downloads and cache, and installed fonts |
-| `src/export.rs` | Code export |
-| `src/shot.rs` | Screenshots |
-| `src/welcome.rs` | The welcome shown on first launch |
-| `src/agent.rs` | Shares the choices in `~/Library/Application Support/Cambiar/agent-state.json` |
-| `src/bin/cambiar-mcp.rs` | The MCP server agents run, bundled in the app |
-| `src/model.rs` | Shared types |
-
-## History
-
-Cambiar 2 is a rewrite in Rust. The last SwiftUI version is commit `81f02a4`.
-
-## Known limitations
-
-- Text inside iframes and closed shadow DOM isn't changed
-- Pages render with WebKit (Safari's engine), which can differ slightly from Chrome
-- Selections belong to the page and pairing they were made on
-- Tablet and mobile modes set the layout width (and a phone user agent), but not touch input
+Cambiar is made with [Coffee](https://instant.coffee), a Rust framework for native apps.

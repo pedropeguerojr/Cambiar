@@ -2,7 +2,7 @@
 //! page. Help ▸ Welcome to Cambiar shows it again.
 
 use crate::ui::Theme;
-use coffee::sys::nsstring;
+use coffee::sys::{nsstring, string_from};
 use coffee::sys::objc::{send, Id};
 use coffee::*;
 use std::time::Duration;
@@ -29,6 +29,14 @@ fn defaults() -> Id {
 pub fn seen() -> bool {
     // SAFETY: NSUserDefaults with its documented types.
     unsafe { send(defaults(), sel!("boolForKey:"), (nsstring(SEEN),)) }
+}
+pub fn saved_text(key: &str) -> String {
+    // SAFETY: NSUserDefaults with its documented types.
+    unsafe { let s: Id = send(defaults(), sel!("stringForKey:"), (nsstring(key),)); if s.is_null() { String::new() } else { string_from(s) } }
+}
+pub fn save_text(key: &str, text: &str) {
+    // SAFETY: as above.
+    unsafe { let _: () = send(defaults(), sel!("setObject:forKey:"), (nsstring(text), nsstring(key))); }
 }
 pub fn still() -> bool {
     // SAFETY: NSWorkspace with its documented types.

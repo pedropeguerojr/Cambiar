@@ -9,7 +9,6 @@ use crate::shell::{self, Shell};
 use crate::shot::Kind;
 use crate::web;
 use coffee::*;
-use std::time::Instant;
 
 pub const TOP: f32 = 52.0;
 pub const STRIP: f32 = 38.0;
@@ -120,15 +119,20 @@ impl View for App {
         if self.show_inspector { w -= INSPECTOR + 1.0; }
         let h = window.h - TOP - self.strip;
 
+        let (easing, glide) = self.motion(window, cx);
+
+        // Each panel slides in a slot that opens and closes, in step with the page beside it.
+        let slot = |key: &'static str, shown: bool, width: f32| row().key(key).w(if shown { width + 1.0 } else { 0.0 }).h(h).shrink(0.0).clip().transition(glide);
+        let edge = || row().w(1).h(h).bg(t.line).shrink(0.0);
+        let left = slot("panel-slot", self.show_panel, PANEL).justify_end()
+            .children((self.show_panel || easing).then(|| [self.panel(t, h).shrink(0.0), edge()]).into_iter().flatten());
+        let right = slot("inspector-slot", self.show_inspector, INSPECTOR)
+            .children((self.show_inspector || easing).then(|| [edge(), if self.font_list && self.slot().is_some() { self.fonts(t, h) } else { self.inspector(t, h) }]).into_iter().flatten());
         let card = row().grow().h(h).bg(t.card).corners(12, 0, 0, 0).clip()
-            .child(self.show_panel.then(|| self.panel(t, h)))
-            .child(self.show_panel.then(|| row().w(1).h_full().bg(t.line).shrink(0.0)))
-            .child(self.browser(t, w.max(200.0), h))
-            .child(self.show_inspector.then(|| row().w(1).h_full().bg(t.line).shrink(0.0)))
-            .child(self.show_inspector.then(|| if self.font_list && self.slot().is_some() { self.fonts(t, h) } else { self.inspector(t, h) }));
+            .child(left).child(self.browser(t, w.max(200.0), h, glide)).child(right);
 
         col().size_full().bg(t.chrome)
-            .child(self.toolbar(t, window.w))
+            .child(self.toolbar(t, window.w, w.max(200.0)))
             .child(row().h(self.strip).shrink(0.0))
             .child(row().h(h).child(self.rail(t)).child(card))
     }
@@ -137,9 +141,9 @@ impl View for App {
 impl App {
     // Toolbar
 
-    fn toolbar(&self, t: Theme, width: f32) -> Node {
-        let state = &self.pane().state;
-        let address = (width - 740.0).clamp(200.0, 560.0);
+    fn toolbar(&mut self, t: Theme, width: f32, room: f32) -> Node {
+        let state = self.pane().state.clone();
+        let address = (width - 770.0).clamp(200.0, 560.0);
         let secure = self.address.starts_with("https://");
         let field = stack().child(
             row().size_full().pl(12).pr(2).gap(6).items_center()
@@ -156,12 +160,27 @@ impl App {
         let devices = row().items_center().px(3).gap(2).children(Device::ALL.map(|(device, name, icon)| {
             let on = self.device == device;
             row().key(format!("device-{name}")).w(36).h(30).items_center().justify_center().rounded_full().label(name).tooltip(name)
-                .ax(Role::Radio).ax_selected(on).when(on, |n| n.bg(t.fill)).hover(move |n| if on { n } else { n.bg(t.hover) })
+                .ax(Role::Radio).ax_selected(on).hover(move |n| if on { n } else { n.bg(t.hover) })
                 .child(symbol(icon).size(15).color(if on { t.accent } else { t.text }))
                 .on_click(move |this: &mut App, _, _| this.set_device(device))
         }));
+        // Any other width is in the menu; the arrow lights up while one is in use.
+        self.room = room;
+        let own = matches!(self.device, Device::Custom(_));
+        let hint = if own { format!("Page width: {}", self.page_width(room)) } else { "More page widths".into() };
+        let devices = devices.child(row().key("widths").w(28).h(30).items_center().justify_center().rounded_full().label("More Page Widths").tooltip(hint).ax(Role::Button)
+            .hover(move |n| if own { n } else { n.bg(t.hover) })
+            .child(symbol("chevron.down").size(11).weight(600).color(if own { t.accent } else { t.text }))
+            .on_click(|this: &mut App, _, cx| this.open_widths(false, cx)));
+        // One bubble of glass that slides to the size in use, as in the rail.
+        let at = Device::ALL.iter().position(|d| d.0 == self.device).unwrap_or(Device::ALL.len());
+        let bubble = if own { 28.0 } else { 36.0 };
+        let devices = stack().w(148).h(ROUND).shrink(0.0)
+            .child(native::glass(ROUND / 2.0).key("devices-glass").w(148).h(ROUND))
+            .child(row().key("device-bubble").absolute().left(3.0 + at as f32 * 38.0).top(3).w(bubble).h(30)
+                .transition(Spring { duration: 0.35, damping: 0.78 }).child(native::glass(15.0).key("device-glass").w(bubble).h(30)))
+            .child(devices.w(148).h(ROUND).above_native());
         row().h(TOP).shrink(0.0).pl(92).pr(10).gap(10).items_center().titlebar_drag()
-            .child(glass(ROUND, ROUND, icon_button(t, "panel", "sidebar.left", "Hide or show the panel", true, |this, _, _| this.show_panel ^= true)))
             .child(glass(ROUND * 2.0, ROUND, row()
                 .child(icon_button(t, "back", "chevron.backward", "Back", state.can_go_back, |this, _, _| this.back()))
                 .child(icon_button(t, "forward", "chevron.forward", "Forward", state.can_go_forward, |this, _, _| this.forward()))))
@@ -174,8 +193,10 @@ impl App {
                 let menu = Kind::ALL.into_iter().fold(Menu::new(""), |m, (kind, title, icon)| m.action(title, move |this: &mut App, _, cx| this.screenshot(kind, cx)).icon(icon));
                 cx.pop_up_menu(menu, at, None);
             })))
-            .child(glass(118.0, ROUND, devices))
-            .child(glass(ROUND, ROUND, icon_button(t, "inspector", "sidebar.right", "Hide or show type settings", true, |this, _, _| this.show_inspector ^= true)))
+            .child(devices)
+            .child(glass(ROUND, ROUND, icon_button(t, "only-page",
+                if self.only_page() { "arrow.down.right.and.arrow.up.left" } else { "arrow.up.left.and.arrow.down.right" },
+                if self.only_page() { "Show the panels (⌘\\)" } else { "Show only the page (⌘\\)" }, true, |this, _, _| this.toggle_only_page())))
     }
 
     // Rail
@@ -192,7 +213,7 @@ impl App {
             .transition(Spring { duration: 0.35, damping: 0.78 }).child(native::glass(ROUND / 2.0).w(ROUND).h(ROUND)));
         let icons = sections.map(|(section, icon, name)| {
             icon_button(t, name, icon, name, true, move |this, _, _| {
-                if this.section == section { this.show_panel ^= true } else { (this.section, this.show_panel) = (section, true) }
+                if this.section == section { this.toggle_panel() } else { (this.section, this.show_panel) = (section, true) }
             }).above_native()
         });
         let picking = self.picking;
@@ -400,9 +421,9 @@ impl App {
 
     // Page
 
-    fn browser(&self, t: Theme, w: f32, h: f32) -> Node {
-        let area = stack().w(w).h(h).shrink(0.0).clip();
-        if !self.has_page { return area.child(self.welcome(t).w(w).h(h)).children(self.banners(t, w, h).into_iter().map(|b| b.1)) }
+    fn browser(&self, t: Theme, w: f32, h: f32, glide: Spring) -> Node {
+        let area = stack().key("browser").w(w).h(h).shrink(0.0).clip().transition(glide);
+        if !self.has_page { return area.child(self.welcome(t).key("welcome").w(w).h(h).transition(glide)).children(self.banners(t, w, h).into_iter().map(|b| b.1)) }
         if let Some(message) = &self.failure {
             return area.child(empty(t, "exclamationmark.triangle", "Couldn’t Open This Page", message).w(w).h(h)
                 .child(row().pt(8).child(native::default_button("Try Again").key("retry").on_change(|this: &mut App, _, cx| this.reload(cx)))));
@@ -410,7 +431,7 @@ impl App {
         let n = self.panes.len();
         let comparing = self.comparing();
         // Four wide pages read better as two rows; phones fit four across.
-        let columns = if n == 4 && self.device != Device::Mobile { 2 } else { n };
+        let columns = if n == 4 && !self.device.is_phone() { 2 } else { n };
         let rows = n.div_ceil(columns);
         let (pw, ph) = ((w - (columns - 1) as f32) / columns as f32, (h - (rows - 1) as f32) / rows as f32);
         let framed = self.device != Device::Desktop;
@@ -419,7 +440,6 @@ impl App {
         let mut area = area.bg(if framed { t.chrome } else { t.line });
         // The page takes every click on it, so it has to know what floats above.
         let banners = self.banners(t, w, h);
-        let easing = self.easing_until.is_some_and(|until| Instant::now() < until);
         let overlaps: Vec<Rect> = banners.iter().map(|b| b.0).collect();
         for (i, pane) in self.panes.iter().enumerate() {
             let (x, y) = ((i % columns) as f32 * (pw + 1.0), (i / columns) as f32 * (ph + 1.0));
@@ -431,17 +451,17 @@ impl App {
             let view = native::keyed(format!("web-{}", pane.id), || pane.web.retained());
             // SAFETY: a live NSView that the pane keeps for as long as this shows.
             let page = unsafe { native::view(view) }.absolute().left(x + (pw - width) / 2.0).top(y + inset).w(width).h(ph - inset * 2.0)
-                .transition(if easing { Spring::SMOOTH } else { Spring::NONE });
+                .transition(glide);
             native::on_placed(pane.web.view(), web::fit);
             area = area.child(page);
             let mut covered = overlaps.clone();
             if comparing {
                 let on = pane.id == self.active;
-                area = area.child(row().key(format!("frame-{}", pane.id)).absolute().left(x).top(y).w(pw).h(ph).passthrough().above_native().when(on, |n| n.border(2, t.accent)));
+                area = area.child(row().key(format!("frame-{}", pane.id)).absolute().left(x).top(y).w(pw).h(ph).passthrough().above_native().when(on, |n| n.border(2, t.accent)).transition(glide));
                 let (left, top) = (x + (pw - width) / 2.0, y + inset);
                 let (cw, capsule) = self.capsule(t, pane, on, width);
                 covered.push(Rect::new(left + 10.0, top + 10.0, cw, CAPSULE));
-                area = area.child(capsule.absolute().left(left + 10.0).top(top + 10.0));
+                area = area.child(capsule.key(format!("float-{}", pane.id)).absolute().left(left + 10.0).top(top + 10.0).transition(glide));
             }
             let (left, top) = (x + (pw - width) / 2.0, y + inset);
             if comparing && n < MAX_PANES { covered.push(Rect::new(w - 46.0, inset + 10.0, 34.0, 34.0)); }
@@ -453,7 +473,7 @@ impl App {
             pane.web.set_covered(covered.into_iter().map(|r| Rect::new(r.x - left, r.y - top, r.w, r.h)).collect());
         }
         let more = (comparing && n < MAX_PANES).then(|| floating(t, 34.0, 34.0, icon_button(t, "add-pane", "plus", "Add another pairing (up to 4)", true, |this, _, _| this.add_pane()).w(34).h(34))
-            .absolute().left(w - 46.0).top(inset + 10.0));
+            .key("float-add").absolute().left(w - 46.0).top(inset + 10.0).transition(glide));
         area.child(more).child(selection).children(banners.into_iter().map(|b| b.1))
     }
 
@@ -779,8 +799,10 @@ pub fn menus(me: &Entity<App>, shell: &Entity<Shell>) -> Vec<Menu> {
             .title(shell, |shell: &Shell| if shell.tabs.len() > 1 { "Close Tab" } else { "Close Window" }.into()),
         Menu::edit(),
         Menu::new("View")
-            .item("Panel", "ctrl-cmd-s", me, |a: &mut App, _, _| a.show_panel ^= true).checked(me, |a: &App| a.show_panel)
-            .item("Type Settings", "ctrl-cmd-i", me, |a: &mut App, _, _| a.show_inspector ^= true).checked(me, |a: &App| a.show_inspector)
+            .item("Only the Page", "cmd-\\", me, |a: &mut App, _, _| a.toggle_only_page()).checked(me, |a: &App| a.only_page())
+            .separator()
+            .item("Panel", "ctrl-cmd-s", me, |a: &mut App, _, _| a.toggle_panel()).checked(me, |a: &App| a.show_panel)
+            .item("Type Settings", "ctrl-cmd-i", me, |a: &mut App, _, _| a.toggle_inspector()).checked(me, |a: &App| a.show_inspector)
             .separator()
             .item("Text", "alt-cmd-1", me, |a: &mut App, _, _| (a.section, a.show_panel) = (Section::Text, true))
             .item("Pairings", "alt-cmd-2", me, |a: &mut App, _, _| (a.section, a.show_panel) = (Section::Pairings, true))
@@ -811,6 +833,7 @@ pub fn menus(me: &Entity<App>, shell: &Entity<Shell>) -> Vec<Menu> {
             .item("Desktop", "ctrl-cmd-1", me, |a: &mut App, _, _| a.set_device(Device::Desktop)).checked(me, device(Device::Desktop))
             .item("Tablet", "ctrl-cmd-2", me, |a: &mut App, _, _| a.set_device(Device::Tablet)).checked(me, device(Device::Tablet))
             .item("Mobile", "ctrl-cmd-3", me, |a: &mut App, _, _| a.set_device(Device::Mobile)).checked(me, device(Device::Mobile))
+            .item("Custom Width…", "ctrl-cmd-4", me, |a: &mut App, _, cx| a.open_widths(true, cx)).checked(me, |a: &App| matches!(a.device, Device::Custom(_)))
             .separator()
             .item("Compare Pairings", "shift-cmd-c", me, |a: &mut App, _, _| a.toggle_compare()).checked(me, |a: &App| a.comparing()).enabled(me, page)
             .item("Add Pairing", "shift-cmd-n", me, |a: &mut App, _, _| a.add_pane()).enabled(me, |a: &App| a.has_page && a.panes.len() < MAX_PANES)

@@ -10,6 +10,7 @@ mod shot;
 mod ui;
 mod web;
 mod welcome;
+mod widths;
 
 use app::App;
 use coffee::*;

@@ -2,6 +2,9 @@
 name = "cambiar"
 version = "2.0.0"
 edition = "2024"
+description = "Try any font on any website, live"
+repository = "https://github.com/pedropeguerojr/cambiar"
+publish = false
 
 [dependencies]
 instant-coffee = "0.1.2"
@@ -16,14 +19,14 @@ opt-level = 1
 name = "Cambiar"
 bundle-id = "app.cambiar.Cambiar"
 info-plist = "bundle/Info.plist"
+assets = "bundle/AppIcon.icon"
 min-macos = "26.0"
 
 [features]
 mcp = []
 
 # Built only when asked for (build.sh does): `coffee build` bundles the first program that
-# finishes compiling, which must be Cambiar.
+# finishes compiling, which must be Cambiar. No `path` here: `coffee dev` would run that file.
 [[bin]]
 name = "cambiar-mcp"
-path = "src/bin/cambiar-mcp.rs"
 required-features = ["mcp"]

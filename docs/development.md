@@ -32,7 +32,7 @@ cargo test --features mcp   # runs the tests
 | `src/bin/cambiar-mcp.rs` | The MCP server agents run, bundled in the app |
 | `src/model.rs` | Shared types |
 
-`bundle/` holds the app's `Info.plist` and its icon, `AppIcon.icon`, which opens in Icon Composer. The icon's two halves are drawn from Fraunces and Inter, both under the SIL Open Font License.
+`bundle/` holds the app's `Info.plist` and its icon, `AppIcon.icon`, which opens in Icon Composer. The icon's two letters are drawn from Playfair Display and Inter, both under the SIL Open Font License.
 
 ## Things that will bite you
 

@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/icon.png" width="128" alt="Cambiar icon: a letter a, half serif and half sans"></p>
+<p align="center"><img src="docs/images/icon.png" width="128" alt="Cambiar icon: two overlapping tiles, each with the letter a in a different font"></p>
 
 # Cambiar
 

@@ -290,7 +290,7 @@ impl App {
                 let pick = pane.picks.iter().find(|p| p.level.as_ref() == Some(&level.key)).map(|p| p.id.clone());
                 let font = pick.as_deref().and_then(detail);
                 let on = level_of_selection.as_ref() == Some(&level.key);
-                let badge = if role == "head" { level.key.to_uppercase() } else { fmt(level.size) };
+                let badge = if role == "head" { level.key.to_uppercase() } else { fmt(level.size.round()) };
                 let words = if role == "head" { format!("{}px", fmt(level.size)) } else { level.count.to_string() };
                 let (key, name) = (level.key.clone(), level.name.clone());
                 let changed = pick.as_ref().is_some_and(|p| pane.choices.changed(p));

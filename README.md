@@ -6,7 +6,7 @@ Try any font on any website, live, and see how it feels before you change a line
 
 Cambiar is a Mac app for designers. Open a site, choose its headlines or body text, and run through Google Fonts or the fonts on your Mac with the arrow keys. The page changes as you go. When something feels right, copy the code or hand it to your coding agent.
 
-![Cambiar with a café site open, its headlines set in Fraunces](docs/images/fonts.png)
+![Cambiar changing the headlines on NASA's website from one font to the next, then comparing two fonts side by side](docs/images/demo.gif)
 
 ## What it does
 
@@ -20,7 +20,15 @@ Cambiar is a Mac app for designers. Open a site, choose its headlines or body te
 - **Export** CSS, CSS variables, Tailwind or Next.js code, matched to how the site loads its fonts
 - **Hand off** to Claude Code, Codex or Cursor, which can read your choices and apply them
 
-![Two pairings of the same page side by side](docs/images/pairings.png)
+One headline, four fonts:
+
+![The same NASA headline set in Playfair Display, Sedgwick Ave Display, Major Mono Display and Unbounded](docs/images/headline.jpg)
+
+Two pairings of the same page, side by side:
+
+![NASA's website in two pairings, one with headlines in Playfair Display and one in Major Mono Display](docs/images/pairings.jpg)
+
+<sub>The pictures show [nasa.gov](https://www.nasa.gov). NASA isn't connected with Cambiar and doesn't endorse it.</sub>
 
 ## Install
 

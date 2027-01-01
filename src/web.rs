@@ -182,6 +182,24 @@ impl WebView {
         }
     }
 
+    /// Gives the page fonts from this Mac. They may be paid ones, so this happens in a world of the
+    /// app's own: the site's scripts can't get at the files.
+    pub fn add_fonts(&self, name: &str, faces: &[String]) {
+        let source = format!(
+            "for (const f of [{}]) document.fonts.add(new FontFace({}, Uint8Array.from(atob(f.data), c => c.charCodeAt(0)), {{ weight: f.weight, style: f.style }})); 0",
+            faces.join(","), crate::model::js(name)
+        );
+        // SAFETY: a nil frame is the main one, and a nil completion handler is allowed.
+        unsafe {
+            let world: Id = class!("WKContentWorld").send(sel!("defaultClientWorld"), ());
+            let _: () = send(
+                self.view.id(),
+                sel!("evaluateJavaScript:inFrame:inContentWorld:completionHandler:"),
+                (nsstring(&source), NIL, world, NIL),
+            );
+        }
+    }
+
     pub fn back(&self) { self.simple(sel!("goBack")) }
     pub fn forward(&self) { self.simple(sel!("goForward")) }
     pub fn reload(&self) { self.simple(sel!("reload")) }

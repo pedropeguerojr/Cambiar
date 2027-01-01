@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 (January 1, 2027)
+
+- Fonts you turn on while Cambiar is open, such as from a font manager, now show up under Installed and work on the page right away
+- Turning off a font you're using puts the page's original font back
+
 ## 1.0.0 (December 31, 2026)
 
 The first release of Cambiar.

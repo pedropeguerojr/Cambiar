@@ -1,16 +1,21 @@
 //! The window: its tabs, each a browser of its own with its own page, pairings and choices.
 
 use crate::app::App;
+use crate::fonts;
 use crate::ui::{self, Theme, STRIP, TOP};
 use crate::welcome::Welcome;
 use coffee::*;
 use std::cell::Cell;
+use std::time::Duration;
 
 pub struct Shell {
     pub tabs: Vec<Entity<App>>,
     pub current: usize,
     window: Option<WindowId>,
     titled: String,
+    fonts_changed: Option<Timer>,
+    /// Counts readings of the font list: a slow one mustn't replace a newer one.
+    font_reading: u32,
 }
 
 thread_local! {
@@ -25,12 +30,25 @@ pub fn later(f: impl FnOnce(&mut Shell, Entity<Shell>, &mut Cx) + 'static) {
 }
 
 impl Shell {
-    pub fn new(first: Entity<App>) -> Shell { Shell { tabs: vec![first], current: 0, window: None, titled: String::new() } }
+    pub fn new(first: Entity<App>) -> Shell { Shell { tabs: vec![first], current: 0, window: None, titled: String::new(), fonts_changed: None, font_reading: 0 } }
 
     pub fn start(&mut self, me: Entity<Shell>, window: WindowId, cx: &mut Cx) {
         SHELL.set(Some(me));
         self.window = Some(window);
         cx.menus(ui::menus(&self.app(), &me));
+        fonts::on_installed_change(|| post(|_| later(|shell, me, cx| shell.fonts_changed(me, cx))));
+    }
+
+    /// Font managers turn fonts on one after another: reads the list once they've settled.
+    fn fonts_changed(&mut self, me: Entity<Shell>, cx: &mut Cx) {
+        self.fonts_changed = Some(cx.after(Duration::from_millis(500), &me, move |shell: &mut Shell, cx| {
+            shell.font_reading += 1;
+            let reading = shell.font_reading;
+            cx.spawn(&me, fonts::installed, move |shell: &mut Shell, list, cx| {
+                if shell.font_reading != reading { return }
+                for tab in shell.tabs.clone() { tab.update(cx, |app, cx| app.installed_changed(list.clone(), cx)); }
+            });
+        }));
     }
 
     pub fn app(&self) -> Entity<App> { self.tabs[self.current.min(self.tabs.len() - 1)] }

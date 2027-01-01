@@ -3,12 +3,15 @@
 use crate::model::*;
 use coffee::http::Request;
 use coffee::json::Value;
-use coffee::sys::objc::{autoreleasepool, send, Id};
+use coffee::sys::objc::{autoreleasepool, send, Id, Strong};
 use coffee::sys::{nsstring, string_from};
 use coffee::{class, sel, Cx};
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// Safari's agent gets woff2 split by language, so only Latin has to be fetched.
@@ -121,6 +124,7 @@ fn parse_catalog(bytes: &[u8]) -> Result<Vec<Family>, String> {
                 variants,
                 popularity: int(f, "popularity", i64::MAX),
                 source: Source::Google,
+                late: false,
             })
         })
         .collect();
@@ -327,44 +331,174 @@ pub fn installed() -> Vec<Family> {
     })
 }
 
+/// One style of an installed family: its PostScript name, and whether it's condensed or expanded.
+struct Member { postscript: String, variant: Variant, odd_width: bool }
+
+/// # Safety
+/// `manager` is the shared NSFontManager.
+unsafe fn members(manager: Id, family: &str) -> Vec<Member> {
+    // SAFETY: each member is [PostScript name, style name, weight 0 to 15, traits].
+    unsafe {
+        items(send(manager, sel!("availableMembersOfFontFamily:"), (nsstring(family),)))
+            .into_iter()
+            .map(|m| items(m))
+            .filter(|m| m.len() >= 4)
+            .map(|m| {
+                let weight: isize = send(m[2], sel!("integerValue"), ());
+                let traits: usize = send(m[3], sel!("unsignedIntegerValue"), ());
+                let weight = match weight { ..=2 => 100, 3 => 200, 4 => 300, 5 => 400, 6 | 7 => 500, 8 => 600, 9 => 700, 10 => 800, _ => 900 };
+                // NSExpandedFontMask is 1 << 5, NSCondensedFontMask 1 << 6.
+                Member { postscript: string_from(m[0]), variant: Variant { italic: traits & 1 != 0, weight }, odd_width: traits & (3 << 5) != 0 }
+            })
+            .collect()
+    }
+}
+
 /// # Safety
 /// `manager` is the shared NSFontManager.
 unsafe fn installed_family(manager: Id, i: usize, name: String) -> Family {
-    let mut variants = Vec::new();
+    // SAFETY: as the caller promises.
+    let members = unsafe { members(manager, &name) };
     let mut category = Category::Sans;
-    // SAFETY: each member is [PostScript name, style name, weight 0 to 15, traits].
-    unsafe {
-        for (n, m) in items(send(manager, sel!("availableMembersOfFontFamily:"), (nsstring(&name),))).into_iter().enumerate() {
-            let m = items(m);
-            if m.len() < 4 {
-                continue;
-            }
-            let weight: isize = send(m[2], sel!("integerValue"), ());
-            let traits: usize = send(m[3], sel!("unsignedIntegerValue"), ());
-            let weight = match weight { ..=2 => 100, 3 => 200, 4 => 300, 5 => 400, 6 | 7 => 500, 8 => 600, 9 => 700, 10 => 800, _ => 900 };
-            variants.push(Variant { italic: traits & 1 != 0, weight });
-            if n == 0 {
-                let font: Id = class!("NSFont").send(sel!("fontWithName:size:"), (m[0], 12.0f64));
-                if !font.is_null() {
-                    let descriptor: Id = send(font, sel!("fontDescriptor"), ());
-                    let bits: u32 = send(descriptor, sel!("symbolicTraits"), ());
-                    category = match bits >> 28 {
-                        _ if bits & (1 << 10) != 0 => Category::Monospace,
-                        1..=5 | 7 => Category::Serif,
-                        9 | 12 => Category::Display,
-                        10 => Category::Handwriting,
-                        _ => Category::Sans,
-                    };
-                }
+    if let Some(first) = members.first() {
+        // SAFETY: NSFont and its descriptor's documented properties.
+        unsafe {
+            let font: Id = class!("NSFont").send(sel!("fontWithName:size:"), (nsstring(&first.postscript), 12.0f64));
+            if !font.is_null() {
+                let descriptor: Id = send(font, sel!("fontDescriptor"), ());
+                let bits: u32 = send(descriptor, sel!("symbolicTraits"), ());
+                category = match bits >> 28 {
+                    _ if bits & (1 << 10) != 0 => Category::Monospace,
+                    1..=5 | 7 => Category::Serif,
+                    9 | 12 => Category::Display,
+                    10 => Category::Handwriting,
+                    _ => Category::Sans,
+                };
             }
         }
     }
+    let mut variants: Vec<Variant> = members.iter().map(|m| m.variant).collect();
     variants.sort();
     variants.dedup();
     if variants.is_empty() {
         variants.push(Variant::REGULAR);
     }
-    Family { name, category, variants, popularity: i as i64, source: Source::Installed }
+    Family { name, category, variants, popularity: i as i64, source: Source::Installed, late: false }
+}
+
+/// Marks the families in `new` that `old` didn't have, or had with other styles, as late.
+pub fn mark_late(old: &[Family], new: &mut [Family]) {
+    let old: HashMap<&str, &Family> = old.iter().map(|f| (f.name.as_str(), f)).collect();
+    for f in new {
+        f.late = old.get(f.name.as_str()).is_none_or(|o| o.late || o.variants != f.variants);
+    }
+}
+
+#[link(name = "CoreText", kind = "framework")]
+unsafe extern "C" {
+    static kCTFontManagerRegisteredFontsChangedNotification: Id;
+    fn CTFontCopyAvailableTables(font: Id, options: u32) -> Id;
+    fn CTFontCopyTable(font: Id, tag: u32, options: u32) -> Id;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFNotificationCenterGetLocalCenter() -> Id;
+    fn CFNotificationCenterAddObserver(
+        center: Id, observer: *const c_void, callback: extern "C" fn(Id, *mut c_void, Id, *const c_void, Id),
+        name: Id, object: *const c_void, behavior: isize,
+    );
+    fn CFArrayGetCount(array: Id) -> isize;
+    fn CFArrayGetValueAtIndex(array: Id, i: isize) -> *const c_void;
+}
+
+/// Calls `f`, on any thread, each time fonts are turned on or off on this Mac. Call it once.
+pub fn on_installed_change(f: fn()) {
+    static CHANGED: OnceLock<fn()> = OnceLock::new();
+    extern "C" fn changed(_: Id, _: *mut c_void, _: Id, _: *const c_void, _: Id) {
+        if let Some(f) = CHANGED.get() { f() }
+    }
+    if CHANGED.set(f).is_err() { return }
+    const DELIVER_IMMEDIATELY: isize = 4;
+    // SAFETY: the callback is a plain function that lives as long as the app.
+    unsafe {
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetLocalCenter(), (&raw const CHANGED).cast(), changed,
+            kCTFontManagerRegisteredFontsChangedNotification, std::ptr::null(), DELIVER_IMMEDIATELY,
+        );
+    }
+}
+
+/// The styles of a font on this Mac closest to those the page uses, as font files.
+pub fn load_installed(cx: &mut Cx, family: &Family, wanting: &[Variant], done: impl FnOnce(Result<Vec<Face>, String>, &mut Cx) + 'static) {
+    let (name, variants) = (family.name.clone(), choose_variants(&family.variants, wanting));
+    cx.spawn_app(move || installed_faces(&name, &variants), done);
+}
+
+fn installed_faces(name: &str, variants: &[Variant]) -> Result<Vec<Face>, String> {
+    autoreleasepool(|| {
+        // SAFETY: as `installed`.
+        let members = unsafe { members(class!("NSFontManager").send(sel!("sharedFontManager"), ()), name) };
+        variants.iter().map(|v| {
+            let member = members.iter().filter(|m| m.variant == *v).min_by_key(|m| m.odd_width);
+            let (member, data) = member.and_then(|m| Some((m, font_file(&m.postscript)?)))
+                .ok_or("Its file can’t be read. Check that it’s still turned on, and that Cambiar may open the folder it’s in.")?;
+            Ok(Face {
+                key: format!("local:{}", member.postscript),
+                data: base64(&data),
+                weight: v.weight.to_string(),
+                style: if v.italic { "italic" } else { "normal" }.into(),
+                range: None,
+            })
+        }).collect()
+    })
+}
+
+/// One style as a font file of its own, wherever it's kept: it may be one of many in a collection.
+fn font_file(postscript: &str) -> Option<Vec<u8>> {
+    // SAFETY: NSFont is CTFont. The array holds plain numbers, not objects; both copies are owned.
+    let tables: Vec<(u32, Vec<u8>)> = unsafe {
+        let font: Id = class!("NSFont").send(sel!("fontWithName:size:"), (nsstring(postscript), 12.0f64));
+        if font.is_null() { return None }
+        let tags = CTFontCopyAvailableTables(font, 0);
+        if tags.is_null() { return None }
+        let tags = Strong::own(tags);
+        (0..CFArrayGetCount(tags.id())).filter_map(|i| {
+            let tag = CFArrayGetValueAtIndex(tags.id(), i) as usize as u32;
+            let data = CTFontCopyTable(font, tag, 0);
+            if data.is_null() { return None }
+            let data = Strong::own(data);
+            let (bytes, n): (*const u8, usize) = (send(data.id(), sel!("bytes"), ()), send(data.id(), sel!("length"), ()));
+            Some((tag, if n == 0 { vec![] } else { std::slice::from_raw_parts(bytes, n).to_vec() }))
+        }).collect()
+    };
+    (!tables.is_empty()).then(|| join_tables(tables))
+}
+
+/// A font file (sfnt) from its tables.
+fn join_tables(mut tables: Vec<(u32, Vec<u8>)>) -> Vec<u8> {
+    tables.sort_by_key(|t| t.0);
+    let n = tables.len() as u16;
+    let postscript = tables.iter().any(|t| [*b"CFF ", *b"CFF2"].contains(&t.0.to_be_bytes()));
+    let power = n.max(1).ilog2() as u16;
+    let range = 16u16 << power;
+    let mut out = if postscript { b"OTTO".to_vec() } else { vec![0, 1, 0, 0] };
+    for v in [n, range, power, (n * 16).saturating_sub(range)] { out.extend(v.to_be_bytes()); }
+    let mut at = 12 + 16 * tables.len();
+    for (tag, data) in &tables {
+        let sum = data.chunks(4).fold(0u32, |sum, c| {
+            let mut word = [0; 4];
+            word[..c.len()].copy_from_slice(c);
+            sum.wrapping_add(u32::from_be_bytes(word))
+        });
+        for v in [*tag, sum, at as u32, data.len() as u32] { out.extend(v.to_be_bytes()); }
+        at += data.len().next_multiple_of(4);
+    }
+    for (_, data) in &tables {
+        out.extend(data);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    out
 }
 
 /// # Safety
@@ -383,6 +517,32 @@ unsafe fn items(array: Id) -> Vec<Id> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn family(name: &str, late: bool, weights: &[i64]) -> Family {
+        let variants = weights.iter().map(|w| Variant { italic: false, weight: *w as _ }).collect();
+        Family { name: name.into(), category: Category::Sans, variants, popularity: 0, source: Source::Installed, late }
+    }
+
+    #[test]
+    fn fonts_turned_on_later_are_marked() {
+        let old = [family("Same", false, &[400]), family("Grew", false, &[400]), family("Late", true, &[400])];
+        let mut new = [family("Same", false, &[400]), family("Grew", false, &[400, 700]), family("Late", false, &[400]), family("New", false, &[400])];
+        mark_late(&old, &mut new);
+        assert_eq!(new.map(|f| f.late), [false, true, true, true]);
+    }
+
+    #[test]
+    fn a_style_in_a_collection_becomes_a_file_of_its_own() {
+        // Helvetica comes in one file with all its styles.
+        let file = font_file("Helvetica-Bold").expect("comes with macOS");
+        assert_eq!(file[..4], [0, 1, 0, 0]);
+        let long = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+        let count = u16::from_be_bytes([file[4], file[5]]) as usize;
+        let tables: Vec<&[u8]> = (0..count).map(|i| &file[12 + 16 * i..][..4]).collect();
+        assert!(tables.is_sorted() && tables.contains(&b"glyf".as_slice()) && tables.contains(&b"cmap".as_slice()));
+        assert!((0..count).all(|i| long(12 + 16 * i + 8) % 4 == 0 && long(12 + 16 * i + 8) + long(12 + 16 * i + 12) <= file.len()));
+        assert!(font_file("No Such Font").is_none());
+    }
 
     #[test]
     fn base64_pads() {

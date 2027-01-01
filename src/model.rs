@@ -88,6 +88,9 @@ pub struct Family {
     pub variants: Vec<Variant>,
     pub popularity: i64,
     pub source: Source,
+    /// Turned on since Cambiar opened. WebKit's pages may not find it by name, so they're given
+    /// the font itself.
+    pub late: bool,
 }
 
 impl Family {
@@ -96,6 +99,14 @@ impl Family {
         match self.source {
             Source::Google => self.name.clone(),
             Source::Installed => format!("local:{}", self.name),
+        }
+    }
+    /// What pages call it. Fonts they're given get a name of their own, so they never meet the site's.
+    pub fn page_name(&self) -> String {
+        match self.source {
+            Source::Google => format!("__ts_{}", self.name),
+            Source::Installed if self.late => format!("__ts_local_{}", self.name),
+            Source::Installed => self.name.clone(),
         }
     }
     pub fn styles(&self) -> String {

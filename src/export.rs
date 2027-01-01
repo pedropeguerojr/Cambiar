@@ -358,7 +358,7 @@ mod tests {
 
     fn family(id: &str) -> Option<Family> {
         let category = if id == "Lora" { Category::Serif } else { Category::Sans };
-        Some(Family { name: id.into(), category, variants: vec![Variant::REGULAR, Variant { italic: false, weight: 700 }], popularity: 0, source: Source::Google })
+        Some(Family { name: id.into(), category, variants: vec![Variant::REGULAR, Variant { italic: false, weight: 700 }], popularity: 0, source: Source::Google, late: false })
     }
     fn slot(id: &str) -> Slot {
         Slot { id: id.into(), primary: "Arial".into(), stack: "Arial".into(), size: 16.0, variants: vec![Variant::REGULAR], ..Default::default() }

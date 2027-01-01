@@ -58,7 +58,8 @@ The injected script shares the page's own world, so any site can send the app th
 - Site text goes into exported code only through `comment()` in `src/export.rs`.
 - Put values into scripts with `js()`.
 - Only a page on this Mac may link to files on it (`may_open` in `src/web.rs`).
-- Font files come only from Google's font server, with a size limit.
+- Downloaded font files come only from Google's font server, with a size limit.
+- Fonts from this Mac may be paid ones. Pages get their files only through `WebView::add_fonts`, which keeps them from the site's scripts.
 - Agents get the page's address without anything after `?` or `#`.
 
 ## Things that will bite you
@@ -66,6 +67,7 @@ The injected script shares the page's own world, so any site can send the app th
 - Anything drawn over the page needs `.above_native()`, and its frame passed to `WebView::set_covered`, or the page takes its clicks.
 - `cambiar-mcp` is behind the `mcp` feature on purpose. `coffee build` bundles the first program that finishes compiling, and without the feature that can be the helper instead of the app. Its `[[bin]]` entry has no `path` for a similar reason: `coffee dev` would run that file.
 - Coffee eases only from positions it saw while a transition was set. `App::motion` keeps an invisibly short one in place so the first move eases too.
+- A page that's already open can't find, by name, a font turned on since Cambiar opened, even after a reload. Those families are marked `late` and the page is given the font itself.
 
 ## Release
 

@@ -247,6 +247,8 @@ impl App {
         if self.catalog == Catalog::Ready { self.refilter(cx) } else { self.load_fonts(cx) }
         if self.installed_ready { return }
         cx.spawn(&me, fonts::installed, |this: &mut App, list, cx| {
+            // Fonts changed meanwhile, and a newer list got here first.
+            if this.installed_ready { return }
             this.installed = list;
             this.installed_ready = true;
             this.refilter(cx);

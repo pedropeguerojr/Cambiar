@@ -69,6 +69,29 @@ impl App {
             None => self.google.iter().find(|f| f.name == id),
         }
     }
+    /// Fonts were turned on or off on this Mac.
+    pub fn installed_changed(&mut self, mut list: Vec<Family>, cx: &mut Cx) {
+        if self.installed_ready { fonts::mark_late(&self.installed, &mut list); }
+        if self.installed_ready && self.installed == list { return }
+        let old = std::mem::replace(&mut self.installed, list);
+        self.installed_ready = true;
+        // Text set in a font that came, went or gained a style follows along.
+        let mut affected = vec![];
+        for pane in &self.panes {
+            for (role, id) in &pane.choices.fonts {
+                let Some(name) = id.strip_prefix("local:") else { continue };
+                let before = old.iter().find(|f| f.name == name).map(|f| (f.late, &f.variants));
+                if before != self.family(id).map(|f| (f.late, &f.variants)) { affected.push((pane.id, role.clone())); }
+            }
+        }
+        for (id, role) in affected {
+            self.font_errors.remove(&role);
+            if let Some(pane) = self.find(id) { pane.applied.remove(&role); }
+            self.sync(id, &role, cx);
+        }
+        self.refilter(cx);
+    }
+
     pub fn chosen(&self, slot: &str) -> Option<&Family> { self.pane().choices.fonts.get(slot).and_then(|id| self.family(id)) }
     pub fn families(&self) -> &[Family] { if self.source == Source::Google { &self.google } else { &self.installed } }
 
@@ -227,15 +250,16 @@ impl App {
         let Some(pane) = self.panes.iter().find(|p| p.id == id) else { return };
         let font = pane.choices.fonts.get(role).cloned();
         let family = font.as_deref().and_then(|f| self.family(f)).cloned();
-        let Some(family) = family.filter(|f| f.source == Source::Google) else { return self.configure(id, role, vec![]) };
+        let Some(family) = family.filter(|f| f.source == Source::Google || f.late) else { return self.configure(id, role, vec![]) };
         let variants = pane.slot(role).map(|s| s.variants).unwrap_or_default();
         let weight = pane.choices.settings(role).weight;
         let wanted = TypeSettings::wanted(&variants, weight);
-        let files = format!("{}@{weight:?}", family.name);
+        let files = format!("{}@{weight:?}", family.id());
         if pane.applied.get(role) == Some(&files) { return self.configure(id, role, vec![]) }
         let (page, role, me) = (pane.page, role.to_string(), self.me());
         self.busy = Some(family.name.clone());
-        fonts::load_faces(cx, &family.clone(), &wanted, move |result, cx| {
+        let chosen = family.clone();
+        let done = move |result: Result<Vec<Face>, String>, cx: &mut Cx| {
             if !me.is_alive(cx) { return }
             me.update(cx, |this, _| {
                 if this.busy.as_ref() == Some(&family.name) { this.busy = None; }
@@ -251,7 +275,8 @@ impl App {
                     Err(e) => { this.font_errors.insert(role, format!("Couldn’t load {}. {e}", family.name)); }
                 }
             })
-        });
+        };
+        if chosen.late { fonts::load_installed(cx, &chosen, &wanted, done) } else { fonts::load_faces(cx, &chosen, &wanted, done) }
     }
 
     fn configure(&mut self, id: u64, role: &str, faces: Vec<Face>) {
@@ -264,15 +289,16 @@ impl App {
             let mut c = vec![format!("scale:{},tracking:{}", s.scale, s.tracking)];
             c.push(format!("generic:{}", js(family.as_ref().map_or("sans-serif", |f| f.category.css()))));
             if let Some(f) = &family {
-                // Downloaded fonts get a name of their own, so they never meet the site's.
-                name = if f.source == Source::Google { format!("__ts_{}", f.name) } else { f.name.clone() };
+                name = f.page_name();
                 c.push(format!("name:{}", js(&name)));
             }
             if let Some(v) = s.line_height { c.push(format!("lineHeight:{v}")); }
             if let Some(v) = s.weight { c.push(format!("weight:{v}")); }
             format!("{{{}}}", c.join(","))
         };
-        let new: Vec<String> = faces.iter().filter(|f| pane.registered.insert(f.key.clone())).map(Face::js).collect();
+        let mut new: Vec<String> = faces.iter().filter(|f| pane.registered.insert(f.key.clone())).map(Face::js).collect();
+        // In place before the page is told to use them: it runs what it's sent in order.
+        if family.is_some_and(|f| f.late) && !new.is_empty() { pane.web.add_fonts(&name, &std::mem::take(&mut new)); }
         // Faces load asynchronously in the page: the count lets a later choice win.
         pane.web.run(&format!(
             "const role = {role}, seq = window.__cambiarSeq || (window.__cambiarSeq = {{}}), n = seq[role] = (seq[role] || 0) + 1;

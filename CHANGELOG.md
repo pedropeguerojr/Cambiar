@@ -4,6 +4,7 @@
 
 - Fonts you turn on while Cambiar is open, such as from a font manager, now show up under Installed and work on the page right away
 - Turning off a font you're using puts the page's original font back
+- A What's New screen shows what changed after an update, and it's in the Help menu too
 
 ## 1.0.0 (December 31, 2026)
 

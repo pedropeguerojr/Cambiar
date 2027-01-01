@@ -120,18 +120,18 @@ impl View for Welcome {
     }
 }
 
-fn words(t: Theme, title: &str, body: &str) -> Node {
+pub fn words(t: Theme, title: &str, body: &str) -> Node {
     col().pt(30).gap(8).items_center()
         .child(text(title).size(26).bold().color(t.text).text_center())
         .child(text(body).size(15).color(t.dim).text_center().line_height(1.4).max_w(450))
 }
 
-fn stage(t: Theme, content: Node) -> Node {
+pub fn stage(t: Theme, content: Node) -> Node {
     col().w_full().h(STAGE).shrink(0.0).clip().bg(t.group).items_center().child(content)
 }
 
 /// A small window, as the app's own: a white card with a soft shadow.
-fn window(t: Theme, w: f32, h: f32) -> Node {
+pub fn window(t: Theme, w: f32, h: f32) -> Node {
     col().w(w).h(h).shrink(0.0).rounded(14).bg(t.card).border(1, t.line)
         .shadow(Shadow { x: 0.0, y: 10.0, blur: 34.0, spread: 0.0, color: rgba(0x00000024) })
 }

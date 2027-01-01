@@ -87,6 +87,7 @@ pub fn menus(me: &Entity<App>, shell: &Entity<Shell>) -> Vec<Menu> {
             .windows_list(),
         Menu::new("Help")
             .item("Welcome to Cambiar", "", shell, |shell: &mut Shell, _, cx| shell.welcome(cx))
+            .item("What’s New in Cambiar", "", shell, |shell: &mut Shell, _, cx| shell.news(cx))
             .help_search(),
     ]
 }

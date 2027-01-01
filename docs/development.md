@@ -35,6 +35,7 @@ cargo test --features mcp   # runs the tests
 | `src/shot.rs` | Snapshots from WebKit, joined and saved as PNG |
 | `src/widths.rs` | The list of page widths |
 | `src/welcome.rs` | The welcome shown on first launch |
+| `src/news.rs` | What's New, shown once after an update |
 | `src/update.rs` | Check for Updates |
 | `src/agent.rs` | Shares the choices in `~/Library/Application Support/Cambiar/agent-state.json` |
 | `src/bin/cambiar-mcp.rs` | The MCP server agents run, bundled in the app |
@@ -72,10 +73,11 @@ The injected script shares the page's own world, so any site can send the app th
 ## Release
 
 1. Set the version in `Cargo.toml` and `bundle/Info.plist`, and add it to `CHANGELOG.md`. A test checks that they agree. Raise `CFBundleVersion` by one too.
-2. Run the tests, then `./build.sh --zip`.
-3. Open the built app and check it.
-4. Commit, then tag it: `git tag -a v1.2.3 -m "Cambiar 1.2.3"` and `git push origin main v1.2.3`.
-5. On GitHub, draft a release from the tag and attach the zip.
+2. If there's something to show, redo the page in `src/news.rs` and set `NEWS` to the version. Otherwise leave both alone.
+3. Run the tests, then `./build.sh --zip`.
+4. Open the built app and check it.
+5. Commit, then tag it: `git tag -a v1.2.3 -m "Cambiar 1.2.3"` and `git push origin main v1.2.3`.
+6. On GitHub, draft a release from the tag and attach the zip.
 
 The app is signed for local use only. Before giving it to other people, sign it with a Developer ID certificate and have Apple notarize it; otherwise macOS blocks it the first time, and they have to allow it in **System Settings ▸ Privacy & Security**.
 

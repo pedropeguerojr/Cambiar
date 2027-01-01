@@ -6,6 +6,7 @@ mod export;
 mod fonts;
 mod mac;
 mod model;
+mod news;
 mod shell;
 mod shot;
 mod ui;
@@ -42,7 +43,14 @@ coffee::app!(|cx| {
         Some(url) => first.update(cx, |app, cx| app.load(&url, cx)),
         None => {
             cx.focus("address");
-            cx.on_launched(&shell, |shell: &mut Shell, _, cx| if !welcome::seen() { shell.welcome(cx) });
+            cx.on_launched(&shell, |shell: &mut Shell, _, cx| {
+                if !welcome::seen() {
+                    news::skip();
+                    shell.welcome(cx)
+                } else if news::due() {
+                    shell.news(cx)
+                }
+            });
         }
     }
 });

@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::fonts;
+use crate::news::News;
 use crate::ui::{self, Theme, STRIP, TOP};
 use crate::welcome::Welcome;
 use coffee::*;
@@ -91,6 +92,16 @@ impl Shell {
         let view = cx.new(Welcome::new());
         let sheet = cx.window(Window::new("Welcome to Cambiar").size(640.0, 560.0).resizable(false).transparent_titlebar().hidden(), view);
         view.update(cx, |w, cx| w.start(view, sheet, cx));
+        cx.begin_sheet(window, sheet);
+    }
+
+    /// What changed in this version, as a sheet on the window.
+    pub fn news(&mut self, cx: &mut Cx) {
+        let Some(window) = self.window else { return };
+        if cx.windows().len() > 1 { return }
+        let view = cx.new(News::new());
+        let sheet = cx.window(Window::new("What’s New in Cambiar").size(640.0, 560.0).resizable(false).transparent_titlebar().hidden(), view);
+        view.update(cx, |n, cx| n.start(view, sheet, cx));
         cx.begin_sheet(window, sheet);
     }
 }

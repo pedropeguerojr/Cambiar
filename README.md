@@ -76,7 +76,9 @@ Found something wrong, or missing? [Open an issue](https://github.com/pedropegue
 
 ## Support Cambiar
 
-Cambiar is free, but every coffee covers about an hour of my New York rent. [Support me on Ko-fi](https://ko-fi.com/dro).
+Cambiar is free, but every coffee covers about an hour of my New York rent.
+
+<a href="https://ko-fi.com/dro"><img src="docs/images/kofi.png" height="42" alt="Support me on Ko-fi"></a>
 
 ## Made with Coffee
 

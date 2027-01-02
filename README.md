@@ -80,11 +80,9 @@ Cambiar is free, but every coffee covers about an hour of my New York rent.
 
 <a href="https://ko-fi.com/dro"><img src="docs/images/kofi.png" height="42" alt="Support me on Ko-fi"></a>
 
-## An experimental project, built entirely by Claude
+## How it was built
 
-I made Cambiar to learn more about working with AI. I showed up with an idea and a lot of opinions, and Claude made the app, the design, the icon, the website and this repo. It even wrote this note.
-
-To be clear, this isn’t how I normally work. I value human input and craft in everything I do, and this was simply a learning exercise.
+<a href="https://cambiar.pedropeguerojr.com/how"><img src="docs/images/experiment.png" width="720" alt="An experimental project, built entirely by Claude. I made Cambiar to learn more about working with AI. I showed up with an idea and a lot of opinions, and Claude made the app, the design, the icon, this page and the GitHub repo. It even wrote this note. To be clear, this isn’t how I normally work. I value human input and craft in everything I do, and this was simply a learning exercise."></a>
 
 [How I built this, by Claude](https://cambiar.pedropeguerojr.com/how)
 

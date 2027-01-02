@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2 (January 1, 2027)
+
+- Cambiar updates itself: when there's a new version, click Update and it downloads, installs and reopens
+- Updates come from Cambiar's own website, and each one is checked before it's installed
+
 ## 1.0.1 (January 1, 2027)
 
 - Fonts you turn on while Cambiar is open, such as from a font manager, now show up under Installed and work on the page right away

@@ -6,7 +6,7 @@ Try any font on any website, live, and see how it feels before you change a line
 
 Cambiar is a Mac app for designers. Open a site, choose its headlines or body text, and run through Google Fonts or the fonts on your Mac with the arrow keys. The page changes as you go. When something feels right, copy the code or hand it to your coding agent.
 
-![Cambiar with apple.com open, its headline set in Playfair Display, beside the list of fonts](docs/images/fonts.jpg)
+![Cambiar with the sample site Half Moon Citrus open, its headline set in Playfair Display, beside the list of fonts](docs/images/fonts.jpg)
 
 ## What it does
 
@@ -22,13 +22,13 @@ Cambiar is a Mac app for designers. Open a site, choose its headlines or body te
 
 One headline, four fonts:
 
-![The same apple.com headline set in Playfair Display, Sedgwick Ave Display, Major Mono Display and Unbounded](docs/images/headline.jpg)
+![The same headline set in Playfair Display, Sedgwick Ave Display, Major Mono Display and Unbounded](docs/images/headline.jpg)
 
 Two pairings of the same page, side by side:
 
-![apple.com in two pairings, one with headlines in Playfair Display and one in Major Mono Display](docs/images/pairings.jpg)
+![The sample site in two pairings, one with headlines in Playfair Display and one in Sedgwick Ave Display](docs/images/pairings.jpg)
 
-<sub>The pictures show [apple.com](https://www.apple.com). Apple isn't connected with Cambiar and doesn't endorse it.</sub>
+<sub>The pictures show Half Moon Citrus, a made-up site in [`docs/half-moon-citrus`](docs/half-moon-citrus/index.html).</sub>
 
 ## Install
 

@@ -49,7 +49,7 @@ cargo test --features mcp   # runs the tests
 - **A new export format:** add it to `Format` in `src/export.rs`. The menu picks it up; `FORMATS` and `TOOLS` in `src/bin/cambiar-mcp.rs` need it too.
 - **A new message from the page:** send it from `src/injected.js` and handle it in `App::message` in `src/app/pages.rs`.
 - **A new page width:** add it to `WIDTHS` in `src/model.rs`.
-- **Where updates come from:** `PROJECT` in `src/update.rs`.
+- **Where updates come from:** `SITE` in `src/update.rs`. Copies already out there keep asking the old address, so it has to stay up.
 
 ## Websites aren't trusted
 
@@ -74,12 +74,14 @@ The injected script shares the page's own world, so any site can send the app th
 
 1. Set the version in `Cargo.toml` and `bundle/Info.plist`, and add it to `CHANGELOG.md`. A test checks that they agree. Raise `CFBundleVersion` by one too.
 2. If there's something to show, redo the page in `src/news.rs` and set `NEWS` to the version. Otherwise leave both alone.
-3. Run the tests, then `./build.sh --zip`.
-4. Open the built app and check it.
+3. Run `./release.sh`. It runs the tests, builds and signs the app, and puts it in the website's folder, `../cambiar-site`, with its notes from `CHANGELOG.md`.
+4. Open `build/Cambiar.app` and check it.
 5. Commit, then tag it: `git tag -a v1.2.3 -m "Cambiar 1.2.3"` and `git push origin main v1.2.3`.
-6. On GitHub, draft a release from the tag and attach the zip.
+6. Commit and push `cambiar-site`. That's what releases it: Cambiar asks the website for the newest version once a day.
 
-The app is signed for local use only. Before giving it to other people, sign it with a Developer ID certificate and have Apple notarize it; otherwise macOS blocks it the first time, and they have to allow it in **System Settings ▸ Privacy & Security**.
+Updates are signed with the key in `../cambiar-release-key`. Keep a private backup. Without it, people who have Cambiar can't be updated, and anyone who gets it could sign an update of their own. Cambiar refuses anything signed with another key.
+
+The app itself isn't signed with a Developer ID or notarized, so macOS blocks it the first time, and people have to allow it in **System Settings ▸ Privacy & Security**.
 
 ## History
 

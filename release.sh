@@ -1,10 +1,10 @@
 #!/bin/bash
-# Builds this version, signs it as an update, and puts it in the website's folder beside this one.
-# Nothing goes online until the website is committed and pushed.
+# Builds this version, signs it as an update, and adds it to the website. For the maintainer: it needs
+# the website's folder and the private signing key, which are kept outside this project.
 set -euo pipefail
 cd "$(dirname "$0")"
-site=../cambiar-site/site
-key=../cambiar-release-key/update.key
+site=${CAMBIAR_SITE:-../cambiar-site/site}
+key=${CAMBIAR_KEY:-../cambiar-release-key/update.key}
 [ -f "$key" ] || { echo "The key that signs updates is missing: $key"; exit 1; }
 [ -d "$site" ] || { echo "The website isn't at $site"; exit 1; }
 public=$(swift tools/sign.swift public "$key")
@@ -34,4 +34,4 @@ shutil.copy(f"build/{name}", f"{site}/downloads/{name}")
 open(f"{site}/index.html", "w").write(page)
 with open(f"{site}/latest.json", "w") as f: json.dump({"version": version, "sha256": sha, "notes": notes, "signature": signature}, f, indent=2, ensure_ascii=False)
 PY
-echo "Cambiar $version is in the website's folder. Commit and push cambiar-site to release it."
+echo "Cambiar $version is in the website's folder. Commit and push the website to release it."

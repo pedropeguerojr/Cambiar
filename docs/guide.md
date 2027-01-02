@@ -9,6 +9,7 @@
 - [Get the code](#get-the-code)
 - [Connect an AI agent](#connect-an-ai-agent)
 - [Keyboard shortcuts](#keyboard-shortcuts)
+- [Updates](#updates)
 - [Privacy](#privacy)
 - [Good to know](#good-to-know)
 
@@ -100,6 +101,12 @@ Agents can read your choices but can't change anything in Cambiar. If you move t
 | ⌥⌘→ / ⌥⌘← | Next / previous pairing |
 | ⇧⌘R | Rescan the page's text |
 
+## Updates
+
+Cambiar checks for a new version once a day. Click **Update**, and it downloads, installs and opens again. To check yourself, choose **Cambiar ▸ Check for Updates…**
+
+Cambiar has to be in your Applications folder to update itself. Your open pages and font choices don't come back after an update, so copy any code you want to keep first.
+
 ## Privacy
 
 Cambiar has no account and collects nothing. It connects to:
@@ -107,7 +114,7 @@ Cambiar has no account and collects nothing. It connects to:
 - the sites you open
 - Google Fonts, for the font list and the fonts you try
 - Google's icon service, for the icons of the three suggested sites
-- GitHub, once a day, to see whether there is a new version of Cambiar
+- Cambiar’s own website, once a day, to see whether there is a new version
 
 Downloaded fonts are kept in `~/Library/Caches/Cambiar`. Your current choices, including the page's address (without anything after `?`) and any text you edited, are saved in `~/Library/Application Support/Cambiar/agent-state.json`, where a connected agent can read them.
 

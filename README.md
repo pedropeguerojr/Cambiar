@@ -70,6 +70,10 @@ Cambiar looks for a new version once a day and can update itself.
 
 The [guide](docs/guide.md) covers everything else, including [keyboard shortcuts](docs/guide.md#keyboard-shortcuts) and [connecting an AI agent](docs/guide.md#connect-an-ai-agent). What changed in each version is in the [changelog](CHANGELOG.md), and [development notes](docs/development.md) explain how the code fits together.
 
+## Problems and ideas
+
+Found something wrong, or missing? [Open an issue](https://github.com/pedropeguerojr/cambiar/issues). If a website doesn't work well in Cambiar, include its address.
+
 ## Made with Coffee
 
 Cambiar is made with [Coffee](https://instant.coffee), a Rust framework for native apps.

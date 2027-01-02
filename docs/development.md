@@ -36,7 +36,7 @@ cargo test --features mcp   # runs the tests
 | `src/widths.rs` | The list of page widths |
 | `src/welcome.rs` | The welcome shown on first launch |
 | `src/news.rs` | What's New, shown once after an update |
-| `src/update.rs` | Check for Updates |
+| `src/update.rs` | Checks for updates, verifies them and installs them |
 | `src/agent.rs` | Shares the choices in `~/Library/Application Support/Cambiar/agent-state.json` |
 | `src/bin/cambiar-mcp.rs` | The MCP server agents run, bundled in the app |
 | `src/mac.rs` | Settings saved between launches, and Reduce Motion |
@@ -49,7 +49,6 @@ cargo test --features mcp   # runs the tests
 - **A new export format:** add it to `Format` in `src/export.rs`. The menu picks it up; `FORMATS` and `TOOLS` in `src/bin/cambiar-mcp.rs` need it too.
 - **A new message from the page:** send it from `src/injected.js` and handle it in `App::message` in `src/app/pages.rs`.
 - **A new page width:** add it to `WIDTHS` in `src/model.rs`.
-- **Where updates come from:** `SITE` in `src/update.rs`. Copies already out there keep asking the old address, so it has to stay up.
 
 ## Websites aren't trusted
 
@@ -63,26 +62,17 @@ The injected script shares the page's own world, so any site can send the app th
 - Fonts from this Mac may be paid ones. Pages get their files only through `WebView::add_fonts`, which keeps them from the site's scripts.
 - Agents get the page's address without anything after `?` or `#`.
 
-## Things that will bite you
+## Good to know
 
 - Anything drawn over the page needs `.above_native()`, and its frame passed to `WebView::set_covered`, or the page takes its clicks.
 - `cambiar-mcp` is behind the `mcp` feature on purpose. `coffee build` bundles the first program that finishes compiling, and without the feature that can be the helper instead of the app. Its `[[bin]]` entry has no `path` for a similar reason: `coffee dev` would run that file.
 - Coffee eases only from positions it saw while a transition was set. `App::motion` keeps an invisibly short one in place so the first move eases too.
 - A page that's already open can't find, by name, a font turned on since Cambiar opened, even after a reload. Those families are marked `late` and the page is given the font itself.
 
-## Release
+## Releases and updates
 
-1. Set the version in `Cargo.toml` and `bundle/Info.plist`, and add it to `CHANGELOG.md`. A test checks that they agree. Raise `CFBundleVersion` by one too.
-2. If there's something to show, redo the page in `src/news.rs` and set `NEWS` to the version. Otherwise leave both alone.
-3. Run `./release.sh`. It runs the tests, builds and signs the app, and puts it in the website's folder, `../cambiar-site`, with its notes from `CHANGELOG.md`.
-4. Open `build/Cambiar.app` and check it.
-5. Commit, then tag it: `git tag -a v1.2.3 -m "Cambiar 1.2.3"` and `git push origin main v1.2.3`.
-6. Commit and push `cambiar-site`. That's what releases it: Cambiar asks the website for the newest version once a day.
+The version is set in `Cargo.toml`, `bundle/Info.plist` and `CHANGELOG.md`, and a test checks that they agree. `release.sh` runs the tests, builds the app, signs it as an update and adds it to the website.
 
-Updates are signed with the key in `../cambiar-release-key`. Keep a private backup. Without it, people who have Cambiar can't be updated, and anyone who gets it could sign an update of their own. Cambiar refuses anything signed with another key.
+Cambiar reads `latest.json` from the website once a day. It installs an update only if it was signed with the private key that matches `KEY` in `src/update.rs`. A build with changes of your own should have its own `SITE` and `KEY`, or the next release of Cambiar will replace it. `tools/sign.swift` makes a key.
 
-The app itself isn't signed with a Developer ID or notarized, so macOS blocks it the first time, and people have to allow it in **System Settings ▸ Privacy & Security**.
-
-## History
-
-Cambiar began as a SwiftUI prototype, rebuilt in Rust before 1.0. The prototype's last commit is `81f02a4`.
+The app isn't notarized by Apple, so macOS blocks it the first time it's opened. The [README](../README.md#install) says how to allow it.

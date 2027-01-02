@@ -10,11 +10,9 @@ publish = false
 [dependencies]
 instant-coffee = "0.1.2"
 
-# Coffee itself is optimized in debug builds, so frames run about as fast as release.
-# Your code stays unoptimized and rebuilds as fast as before.
+# Coffee is optimized even in debug builds, so the app runs smoothly while being worked on.
 [profile.dev.package.instant-coffee]
 opt-level = 1
-
 
 [package.metadata.coffee]
 name = "Cambiar"

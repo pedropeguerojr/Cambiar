@@ -1,41 +1,61 @@
-<p align="center"><img src="docs/images/icon.png" width="128" alt="Cambiar icon: two overlapping tiles, each with the letter a in a different font"></p>
+<p align="center"><img src="docs/images/icon.png" width="112" alt="Cambiar icon: two overlapping tiles, each with the letter a in a different font"></p>
 
-# Cambiar
+<h1 align="center">Cambiar</h1>
 
-Try any font on any website, live, and see how it feels before you change a line of code.
+<p align="center"><b>Try any font on any website, live.</b><br>
+Open a site, pick its headlines or body text, and run through fonts with the arrow keys. The page changes as you go.</p>
 
-Cambiar is a Mac app for designers. Open a site, choose its headlines or body text, and run through Google Fonts or the fonts on your Mac with the arrow keys. The page changes as you go. When something feels right, copy the code or hand it to your coding agent.
+<p align="center"><a href="https://cambiar.pedropeguerojr.com"><b>Download for Mac</b></a> · Free</p>
 
-![Cambiar with the sample site Half Moon Citrus open, its headline set in Playfair Display, beside the list of fonts](docs/images/fonts.jpg)
+![Cambiar with the sample site Half Moon Citrus open, its headline set in Playfair Display, beside the list of fonts](docs/images/fonts.png)
 
-## What it does
+- **Headlines:** change every headline at once, and run through fonts with the arrow keys.
+- **Body text:** find a font that reads well, then set its size and line height.
+- **Any text:** click one piece of text and style it on its own.
+- **Screens:** see the same page on desktop, tablet and phone.
 
-- **Swap fonts live** on any site, including `localhost` and HTML files on your Mac
-- **Go as broad or as fine as you like**: the entire site, headlines, body text, one heading level, or any text you click
-- **Adjust** size, weight, line height and letter spacing
-- **Compare** up to four pairings side by side, scrolling together
-- **Check any screen size**: desktop, tablet, phone, common devices, or a width you type
-- **Clear the view** with ⌘\ to see only the page
-- **Take screenshots** of the whole page, the visible part, or an area you drag out
-- **Export** CSS, CSS variables, Tailwind or Next.js code, matched to how the site loads its fonts
-- **Hand off** to Claude Code, Codex or Cursor, which can read your choices and apply them
+## See a typeface on the real site before you commit to it
 
-One headline, four fonts:
+No browser extension, and no code to change.
 
-![The same headline set in Playfair Display, Sedgwick Ave Display, Major Mono Display and Unbounded](docs/images/headline.jpg)
+**For designers:** try a font on the live page, with its real words and layout, instead of rebuilding it in a mockup.
 
-Two pairings of the same page, side by side:
+**For developers:** settle on the font first, even on `localhost`. Then copy the code once, when you know it’s right.
 
-![The sample site in two pairings, one with headlines in Playfair Display and one in Sedgwick Ave Display](docs/images/pairings.jpg)
+## Find the one, then use it
+
+| Compare | Copy the code |
+|---|---|
+| ![The same page twice, side by side, with two different headline fonts](docs/images/pairings.png) | ![The Code panel, with CSS for the chosen font and a Copy button](docs/images/code.png) |
+| Up to four pairings, scrolling together. | CSS, variables, Tailwind or Next.js. |
+
+## More to play with
+
+- **Fonts:** all of Google Fonts, and the ones on your Mac
+- **Fine-tuning:** size, weight, line height and letter spacing
+- **Tabs:** each one keeps its own page and fonts
+- **Unfinished sites:** works with `localhost` and files on your Mac
+- **Screenshots:** the whole page, the visible part, or an area you drag out
+- **AI agents:** Claude Code, Codex and Cursor can read your choices and apply them
+
+No account, no tracking. The real website is never touched.
 
 <sub>The pictures show Half Moon Citrus, a made-up site in [`docs/half-moon-citrus`](docs/half-moon-citrus/index.html).</sub>
 
 ## Install
 
-You need a Mac with Apple silicon and macOS 26 or later. Cambiar is built from source:
+You need a Mac with Apple silicon and macOS 26 or later.
+
+1. [Download Cambiar](https://cambiar.pedropeguerojr.com), open the download and drag Cambiar to Applications.
+2. Open Cambiar. Your Mac will say it can’t check the app, because Cambiar isn’t registered with Apple yet. Click **Done**.
+3. Go to **System Settings ▸ Privacy & Security**, scroll down and click **Open Anyway**.
+
+Cambiar looks for a new version once a day and can update itself.
+
+### Build it from source
 
 1. Install [Rust](https://rustup.rs), Xcode, and the `coffee` command ([how to](https://github.com/Cafekery/Coffee)).
-2. In the project's folder, run:
+2. In the project’s folder, run:
 
    ```bash
    ./build.sh

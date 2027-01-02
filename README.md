@@ -74,6 +74,10 @@ The [guide](docs/guide.md) covers everything else, including [keyboard shortcuts
 
 Found something wrong, or missing? [Open an issue](https://github.com/pedropeguerojr/cambiar/issues). If a website doesn't work well in Cambiar, include its address.
 
+## Support Cambiar
+
+Cambiar is free. If it found you the one, you can [buy me a coffee](https://ko-fi.com/dro).
+
 ## Made with Coffee
 
 Cambiar is made with [Coffee](https://instant.coffee), a Rust framework for native apps.

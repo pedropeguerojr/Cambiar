@@ -40,8 +40,6 @@ No browser extension, and no code to change.
 
 No account, no tracking. The real website is never touched.
 
-<sub>The pictures show Half Moon Citrus, a made-up site in [`docs/half-moon-citrus`](docs/half-moon-citrus/index.html).</sub>
-
 ## Install
 
 You need a Mac with Apple silicon and macOS 26 or later.

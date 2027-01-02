@@ -23,6 +23,8 @@ const SITE: &str = "https://cambiar.pedropeguerojr.com/";
 const KEY: &str = "776cb6b708373290cd7aa922b9758e2f6fcd61acbe3df19b7493895222d6a91a";
 const BUNDLE: &str = "app.cambiar.Cambiar";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Said to people who opened Cambiar without moving it out of Downloads, where it can't be replaced.
+const MOVE: &str = "To update, first move Cambiar to your Applications folder: quit Cambiar, drag it there in Finder, and open it again. After that it can update itself.";
 const DAY: u64 = 24 * 60 * 60;
 /// Cambiar is under 4 MB to download.
 const LARGEST: u64 = 64 << 20;
@@ -82,6 +84,11 @@ fn tell(shell: Entity<Shell>, title: &str, message: &str, cx: &mut Cx) {
 fn offer(shell: Entity<Shell>, new: Release, cx: &mut Cx) {
     let mut message = format!("You have {VERSION}.");
     if !new.notes.is_empty() { message += &format!("\n\nWhat’s new:\n{}", plain(&new.notes)); }
+    if !std::env::current_exe().is_ok_and(|p| home(&p).is_some()) {
+        message += &format!("\n\n{MOVE}");
+        let alert = Alert::new(&format!("Cambiar {} is available", new.version)).message(&message).button("OK").button("Skip This Version").modal();
+        return cx.alert(alert, &shell, move |_: &mut Shell, e, _| if e.button == 1 { save_text("updateSkipped", &new.version) });
+    }
     message += "\n\nCambiar will close and open again.";
     // Choices live only as long as the window does.
     let tabs = shell.read(cx).tabs.clone();

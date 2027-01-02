@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3 (January 1, 2027)
+
+- If Cambiar isn't in your Applications folder, it now tells you to move it there so it can update itself
+
 ## 1.0.2 (January 1, 2027)
 
 - Cambiar updates itself: when there's a new version, click Update and it downloads, installs and reopens

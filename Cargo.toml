@@ -1,6 +1,6 @@
 [package]
 name = "cambiar"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2024"
 description = "Try any font on any website, live"
 repository = "https://github.com/pedropeguerojr/cambiar"

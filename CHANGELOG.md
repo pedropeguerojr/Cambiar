@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4 (January 1, 2027)
+
+- The About window now credits Noah and Jace, who make Coffee, the framework Cambiar is built with
+
 ## 1.0.3 (January 1, 2027)
 
 - If Cambiar isn't in your Applications folder, it now tells you to move it there so it can update itself

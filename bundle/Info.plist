@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleShortVersionString</key><string>1.0.3</string>
-    <key>CFBundleVersion</key><string>5</string>
+    <key>CFBundleShortVersionString</key><string>1.0.4</string>
+    <key>CFBundleVersion</key><string>6</string>
     <key>NSHumanReadableCopyright</key><string>© 2026 Pedro Peguero Jr.
 Made with Coffee by Noah and Jace
 https://instant.coffee</string>
